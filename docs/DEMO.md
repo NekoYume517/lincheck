@@ -7,7 +7,7 @@
 ```bash
 curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
 export PATH="$HOME/.moon/bin:$PATH"
-moon version   # 期望 0.1.20261012 或更新
+moon version   # 需要 1.0：moon 0.1.20261126 / moonc v1.0.0-rc1
 ```
 
 Windows：
