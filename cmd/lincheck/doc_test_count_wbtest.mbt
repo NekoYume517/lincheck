@@ -94,12 +94,15 @@ fn lc_quoted_totals(doc : String) -> Array[Int32] raise {
         out.push(n)
       }
     }
-    // 只认「紧邻」的两种当前态写法，不做关键词猜：
+    // 只认「紧邻」的当前态写法，不做关键词猜：
     //   1. `<任意前缀> # N 个测试`  —— `#`、数字、标记三者紧挨；
-    //   2. `<数字> 测试全绿`         —— 数字紧挨标记。
-    // 历史叙述（PLAN.md「截至 2026-11-10 是 217 个测试…」）两条都不满足。
+    //   2. `<数字> 测试全绿`         —— 数字紧挨标记；
+    //   3. `<数字> 个全绿`           —— 数字 + 量词 + 标记（LC-54 补的第三种）。
+    // 历史叙述（PLAN.md「截至 2026-11-10 是 217 个测试…」）三条都不满足。
     // 第一版按关键词猜（行里出现 `moon test` 就算），而那一行后半句恰好提到
     // 了 `moon test`，于是 217 又被当成当前值 —— 锁自己报了错。
+    // 第二版漏了第 3 种：PLAN.md 的「当前 347 个全绿」从第 21 轮起就漂着，
+    // 锁一直绿（LC-54）。
     let mut seen = 0
     let mut before = ""
     for part in line.split("个测试") {
@@ -129,6 +132,20 @@ fn lc_quoted_totals(doc : String) -> Array[Int32] raise {
       let n2 = lc_trailing_number(before2.trim_end().to_owned())
       if n2 >= 0 {
         out.push(n2)
+      }
+    }
+    let mut seen3 = 0
+    let mut before3 = ""
+    for part in line.split("个全绿") {
+      if seen3 == 0 {
+        before3 = part.to_owned()
+      }
+      seen3 = seen3 + 1
+    }
+    if seen3 > 1 {
+      let n3 = lc_trailing_number(before3.trim_end().to_owned())
+      if n3 >= 0 {
+        out.push(n3)
       }
     }
   }
