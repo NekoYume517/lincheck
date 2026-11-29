@@ -269,3 +269,114 @@ JSON 取 `cause`、文本取 `text`。成因放**新增**的 `cause` 键（`data
    在 pool <= 6 的随机池上比较最小规模与判定次数，再决定要不要换策略；
 2. 若要声称 4 元及更大的最小性，先给出「不存在更小见证」的可判定判据；
    在那之前，文档只承诺 2/3 元两层覆盖规模内的最小。
+
+---
+
+## 2026-11-30 · LC-56：`--model` 缺省静默沿用 register
+
+### 缺陷（已修）
+
+`default_cli` 给 `model` 的默认值是 `"register"`，而 `require_model` 只对
+**拼错的模型名**报用法错误（exit 2），对**完全没写 `--model`** 的情形静默沿用
+`register`。同一份 queue 历史：
+
+```text
+$ lincheck check --history queue.jsonl            # 忘写 --model
+✗ NON-LINEARIZABLE
+  「判定：这是数据不一致，不是并发竞态。搜索在 depth 0 就卡住……请先检查
+   历史的初值假设或采样结果本身」                   exit 1
+
+$ lincheck check --history queue.jsonl --model queue
+✓ LINEARIZABLE                                    exit 0
+```
+
+少写一个参数，就从「合法」翻成「违规」，并且给出一整套**言之凿凿的错误诊断**
+—— 指控用户的采样结果坏了。用户会照着它去查一个根本不存在的 bug。这是最坏
+的一类误导：不是「没帮上忙」，是「指着错的方向让人白干」。
+
+对照证据：`--history` 是同一级别的必填参数，`load_history` 在路径为空时
+`raise Failure("缺少 --history")` → exit 2。两个必填参数口径不一致，本身就是
+缺陷的自证。
+
+### 修法
+
+`run()` 里 `validate_flags` 之后加一道 `missing_required_flag(cmd, used)`：
+靠 `cli.used`（命令行上**实际出现过**的参数名）判定，不看字段值—— 这正是
+`used` 存在的理由。`check`/`minimize`/`visualize` 要求 `--model` 与 `--history`；
+`gen`/`selfcheck` 只要求 `--model`。缺 → `用法错误: 缺少 --model` + exit 2。
+`default_cli` 的 `"register"` 保留（作结构化默认值），但不再能被「未指定」走到。
+
+### 判据（改前会红）
+
+`cmd/lincheck/cli_model_required_test.mbt`（3 条）：
+
+- `"LC-56: 缺 --model 的 check 必须 exit 2（不得静默沿用 register）"` ——
+  改前实测 `expected 2, got 1`（就是上面那段假违规），改后 2，且正向对照
+  `--model queue` 仍 exit 0；
+- `"LC-56: 缺 --model 的 minimize / visualize / gen / selfcheck 一律 exit 2"` ——
+  四个子命令一起锁，防止只修了 check；
+- `"LC-56: 逐个子命令的 required 参数判定（纯函数，锁文案与集合）"` ——
+  锁 `missing_required_flag` 的返回集合与点名顺序。
+
+顺带修了一条**既有测试的模式错误**：`cli_exit_code_test.mbt` 的 LC-3
+（`visualize` 非法区间 → exit 3）原本没传 `--model`，它一直是靠「静默默认
+register」才拿到 3 的。补上 `--model register`，测试意图（非法区间优先于模型
+校验）不变，但不再依赖那个缺陷。
+
+### §36.7-1 评估结论：**不采纳**（已用 oracle 判定）
+
+提案是「先无守卫 ddmin 缩到极小、再从那里向上找可解释的补全」。用同一个 oracle
+在 pool <= 8 的随机池 + 定向大见证用例上实测（`audit/2026-11-30-round37/
+lincheck-oracle/eval_ddmin.py`，28 条有见证用例，种子已去随机化、两次运行逐字节
+相同）：
+
+| 策略 | 等于 oracle 真最小 | 找不到见证 | 给出更大见证 |
+| --- | --- | --- | --- |
+| 当前（ddmin + 2/3 元枚举 + 整池 ddmin） | **28 / 28** | 0 | 0 |
+| 提案（无守卫 ddmin + 向上补全） | 14 / 28 | 12 | 2 |
+
+在 oracle 最小 <= 3 的 14 条上，提案漏掉或给出更大见证——而当前策略的 2/3 元
+枚举**按定义**完整覆盖 <= 3 元（pool <= cap 时枚举全部该规模子集），提案在这里
+结构性打不过它。
+
+再看 size >= 4（枚举覆盖不到的地方，提案理论上该有优势）：15 条 min=4 用例，
+当前策略 ddmin 全部拿到 4/4；提案 10 条拿到 4、5 条补全失败。原因是
+无守卫 ddmin 会缩到**单条孤立非法操作**（size 1），从那里贪心加回操作既可能
+破坏违规、也可能跳过正确结构。
+
+结论：提案在可判定范围内**严格被当前策略支配**，且引入了不完整性。**不采纳**。
+采纳判据（本轮未找到，留给下一轮）：需要一个当前策略给 `Inconclusive` /
+`NoWitness`、但存在更小合法见证、且只有「无守卫 ddmin + 补全」能找到的用例。
+oracle 搜索在本轮 65 条用例上**一条都没有**。
+
+### 本轮 oracle 扩展（相对 LC-52 那轮）
+
+- 全子集枚举从 pool <= 6 扩到 **pool <= 8**（2^8 = 256 个子集，可暴力）；
+- 新增 **counter / queue** 两个模型（上轮只有 register/set）；
+- 新增一类**边界历史**：同一客户端连续、并发读同一值、读自己刚写的值、W=0、
+  单客户端、空历史、只有读、只有写、时间戳相同（零宽区间 `start == end`、
+  多操作同 `start`/`end`）；
+- 生成物 `src/lc56_oracle37_test.mbt` 由 `oracle37.py --emit` 产出，**种子已
+  去随机化**（原来用 `hash(模型名)`，python 每进程随机，导致数据不可复现），
+  现在「重生成 + `moon fmt`」对已提交文件是幂等的。
+
+实测：`check` 的线性一致判定与 `minimize_outcome` 的最小见证规模/集合，
+在 **65 条**用例（21 条边界 + 32 条随机 + 12 条定向大见证）上**全部与 oracle
+一致**；最小规模分布 `-1: 16, 2: 15, 3: 12, 4: 1`（`-1` = oracle 穷尽后无见证）。
+
+### 规模与退出码矩阵（本轮复核）
+
+- **10^5 操作**（50 进程 × 2000）：`gen` 2.4 s；`check --budget-ms 5000` →
+  `? UNKNOWN（已探索 17152 个节点）` exit 3，不谎报；`minimize` → exit 3，
+  如实说「未穷尽」。**没有挂死，没有谎报**。
+- 极端计数（`--ops 2147483647`、`--processes 2147483647`、`10^5 × 10^5` 溢出、
+  `--seeds -3`、`--concurrency 1.5`）一律 exit 2。
+- 退出码矩阵 24 格实测与 `docs/exit-codes.md` 一致，修好 LC-56 后
+  `usage-missing-model` 一行由 1 变 2。
+- `selfcheck` 四模型 × 200 seeds：误判违规 0、结论未知 0、注入违规 200/200。
+
+### 本轮刻意没做
+
+- **没改 minimize 策略**（见上 §36.7-1 评估）：提案被支配，不改。
+- **没扩 48 / 14 / 200 三个 cap**：理由同上轮，加 cap 不是正解。
+- **没给库加依赖**：oracle 脚本仍在仓库外，仓库里只多了常量型测试文件。

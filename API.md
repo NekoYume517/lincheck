@@ -308,7 +308,7 @@ proc 2  |                    [R->2   ]
 ```
 lincheck check     --history <file.jsonl> --model register|counter|set|queue [--budget-ms N] [--json]
 lincheck minimize  --history <file.jsonl> --model register
-lincheck visualize --history <file.jsonl>
+lincheck visualize --history <file.jsonl> --model register
 lincheck gen       --model register --processes 3 --ops 10 --seed 42 --consistent
 lincheck selfcheck --model register --seeds 100        # 元测试：生成的合法历史必须通过
 ```
@@ -320,6 +320,17 @@ lincheck selfcheck --model register --seeds 100        # 元测试：生成的�
 （见 `total_ops_checked`）。
 
 退出码：0 线性一致，1 发现违规，2 用法错误，3 未知，4 输入数据错误。
+
+**必填参数（LC-56）**：`check`/`minimize`/`visualize` 要求命令行上**出现过**
+`--model` 与 `--history`；`gen`/`selfcheck` 只要求 `--model`。判定只看
+「参数名是否出现在命令行上」（`cli.used`），不看字段值：`default_cli` 的
+`model = "register"` 只是结构化默认值，**不能**被当成「用户指定的模型」。
+缺任何一个 → `用法错误: 缺少 --model` + 退出码 `2`。
+
+这条守卫是必须的，不是洁癖：少写 `--model` 会拿 `register` 去判一份 `queue`
+历史，把合法历史判成违规（exit 1）并附上一段「请先检查历史的初值假设或采样
+结果本身」的错误诊断。`--history` 缺失本来就会 `raise Failure("缺少 --history")`
+→ exit 2，两个必填参数现在口径一致。
 
 ### 7.1 `--json` 的形状（**键名即契约**）
 

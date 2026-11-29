@@ -10,6 +10,8 @@ pub fn check_witness_text(@src.Violation) -> String
 
 pub fn jsonl_error_text(String, Error) -> String
 
+pub fn missing_required_flag(String, Array[String]) -> String
+
 pub fn no_witness_cause(@src.CheckOutcome) -> String
 
 pub fn no_witness_reason_text(Int32, @src.CheckOutcome) -> String

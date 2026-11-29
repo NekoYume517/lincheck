@@ -1343,6 +1343,41 @@ fn flag_owners(flag : String) -> String {
 }
 
 ///|
+/// 必填参数的**缺失检测**（LC-56）。
+///
+/// `default_cli` 给结构化字段都设了默认值，但「默认值」和「用户没写」是两件事：
+/// `--history` 为空时 `load_history` 会 `raise Failure("缺少 --history")` → exit 2；
+/// `--model` 却没有这道守卫，未指定时静默沿用 `"register"`，于是同一份 queue 历史
+/// 少写一个 `--model` 就从「合法」翻成「违规」，还附带一整段错误的诊断。
+///
+/// 这里只靠 `cli.used`（命令行上**实际出现过**的参数名，按出现顺序记录）判定，
+/// 不看字段值 —— 这正是 `used` 存在的理由（见 `Cli.used` 的注释）。
+///
+/// 返回**第一个**缺失的必填参数名（供报错点名），全部给齐返回 `""`。
+/// - `check` / `minimize` / `visualize`：要求 `--model` 与 `--history`；
+/// - `gen` / `selfcheck`：只要求 `--model`（不读历史文件）。
+pub fn missing_required_flag(cmd : String, used : Array[String]) -> String {
+  let mut has_model = false
+  let mut has_history = false
+  for u in used {
+    if u == "--model" {
+      has_model = true
+    }
+    if u == "--history" {
+      has_history = true
+    }
+  }
+  // 顺序固定：先 --model 再 --history（与用法文本一致）。
+  if !has_model {
+    return "--model"
+  }
+  if (cmd == "check" || cmd == "minimize" || cmd == "visualize") && !has_history {
+    return "--history"
+  }
+  ""
+}
+
+///|
 /// 白名单校验：命令行上出现过的每个参数都必须属于当前子命令。
 ///
 /// 返回 `false` 时原因已经打到 stderr，调用方只需 exit 2。
@@ -1558,6 +1593,17 @@ pub fn run(argv : Array[String]) -> Int32 {
       // 参数白名单先于一切（LC-4）：别的子命令的参数不许静默丢弃。
       // 用法错误（2）优先于数据错误（4）与「生成成功」——与既有口径一致。
       if !validate_flags(c.command, c) {
+        return EXIT_USAGE
+      }
+      // 必填参数（LC-56）：`--model` 等未在命令行上出现时，`default_cli` 的
+      // 结构化默认值不能被当成「用户指定的」。少了 `--model` 就会拿 register
+      // 去判一份 queue 历史，把合法历史误判成违规并给出错误的诊断 —— 必须
+      // 报用法错误（2），与 `--history` 缺省时的 `Failure("缺少 --history")` 同口径。
+      let missing = missing_required_flag(c.command, c.used)
+      if missing != "" {
+        eprintln("用法错误: 缺少 \{missing}")
+        eprintln("")
+        usage()
         return EXIT_USAGE
       }
       let result : Int32 = try {

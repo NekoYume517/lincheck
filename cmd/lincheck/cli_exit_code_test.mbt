@@ -507,7 +507,10 @@ test "LC-3: 非法区间上 visualize 仍是 exit 3（不擅自改判定）" {
   if path.length() == 0 {
     fail("夹具写入失败")
   }
-  inspect(run(["lincheck", "visualize", "--history", path]), content="3")
+  inspect(
+    run(["lincheck", "visualize", "--history", path, "--model", "register"]),
+    content="3",
+  )
   // 同一份输入下 check 与 visualize 必须同口径（都是一个搜索、同一份配置）。
   inspect(
     run(["lincheck", "check", "--history", path, "--model", "register"]),

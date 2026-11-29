@@ -85,12 +85,14 @@ moon run --target js cmd/lincheck -- selfcheck --model register --seeds 100
 ```bash
 lincheck check     --history <file.jsonl> --model register|counter|set|queue [--budget-ms N] [--json]
 lincheck minimize  --history <file.jsonl> --model register
-lincheck visualize --history <file.jsonl>
+lincheck visualize --history <file.jsonl> --model register
 lincheck gen       --model register --processes 3 --ops 10 --seed 42 --consistent
 lincheck selfcheck --model register --seeds 100
 ```
 
 `--ops` 是**每个客户端**的操作数：`--processes 3 --ops 10` 产出 30 条操作（总数 = `processes × ops`）。`processes × ops` 超出 Int32 时报用法错误（退出码 `2`），不会静默生成一份规模不对的历史。
+
+`--model` 是**必填**参数（`check`/`minimize`/`visualize` 还要 `--history`）：缺失时报 `用法错误: 缺少 --model` 并退出 `2`。它不看默认值——少写 `--model` 会拿 `register` 去判一份 `queue` 历史，把合法历史判成违规（退出 `1`）并给出「请检查历史初值假设」的错误诊断。
 
 退出码：`0` 线性一致 / `1` 发现违规 / `2` 用法错误 / `3` 结论未知 / `4` 输入数据错误。
 

@@ -11,6 +11,15 @@ produces a misleading report.
 | 3 | Unknown (missing responses, invalid intervals, or search budget exhausted) | no |
 | 4 | Input data error (unreadable/unparseable file) | no — there was nothing to judge |
 
+A missing **required flag** is `2`, and the required set is per subcommand:
+`check`/`minimize`/`visualize` need `--model` and `--history`; `gen`/`selfcheck`
+need `--model`. Presence is judged by whether the flag actually appears on the
+command line, never by the field's default value — otherwise omitting `--model`
+would silently judge a `queue` history with `register` and report a confident
+`1` plus a wrong diagnosis ("check your fixture's initial-state assumption")
+for a history that is in fact linearizable. `--history` already failed loudly
+this way (`缺少 --history` → `2`); this makes the two required flags agree.
+
 Note: a history that *parses* but contains an invalid interval
 (`start > end`) surfaces as `3` (Unknown), not `4` — the file was readable,
 so `check` ran and reported "cannot judge" rather than "could not read".
