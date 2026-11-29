@@ -18,7 +18,12 @@
 // 每个同伴跑 `pair_status`（又 1 次 `probe_ops`）。`probe_ops` 是一次**完整
 // check**。ddmin 的每个候选都要走一遍 `witness_ok` → O(k³)。
 //
-// 触发点：这份历史的 `check` 见证被 `WITNESS_MAX_ENTRIES` 截断到 **508**，
+// 触发点：这份历史（seed 7）的 `check` 见证长度 k = **508**。k 不是任何上限
+// 造成的，是数据：`Violation.ops` 是「最长一致前缀 + 卡住的那个操作」，seed 7
+// 恰好把违规放在第 508 条附近（`depth = 507`）。换 seed 就换 k —— 实测
+// seed 8/9/10/11 分别是 335 / 609 / 436 / 264（2026-11-29 追溯，§33.5 第 8 条）。
+// 此前这里写的是「被 `WITNESS_MAX_ENTRIES` 截断到 508」，两处都不对：那个
+// 常量是 200、只管 JSON 出口、也不进 `minimize`，而 200 无论如何叠不出 508。
 // 于是 ddmin 的起始 k 从通常的 2–3 变成 508。
 //
 // ## 本轮的修（`fix(checker)` 那一笔）
@@ -89,7 +94,7 @@ fn lc46_config() -> CheckConfig {
 }
 
 ///|
-test "LC-46: 801 条历史的可解释性判定次数必须低于 k²/4（不测时间）" {
+test "LC-46: 800 条历史的可解释性判定次数必须低于 k²/4（不测时间）" {
   let h = lc46_history(200)
   assert_true(h.length() > 700)
   let m = register_model()
