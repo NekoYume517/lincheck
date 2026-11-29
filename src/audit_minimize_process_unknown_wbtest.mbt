@@ -17,7 +17,7 @@ test "minimize_by_process: 后续 Unknown 不得伪报不存在见证" {
   let model = TimeoutRegister::{ applications: [0], fast_applications: 2, }
   match minimize_by_process_opt_with_config(h, model, config, MIN_WITNESS) {
     Some(result) => {
-      assert_true(result.explanation.contains("检查未能给出结论"))
+      assert_true(result.explanation.contains("未能给出结论"))
       assert_true(result.explanation.contains("超过时间预算"))
       assert_true(!result.explanation.contains("没有任何子集"))
     }

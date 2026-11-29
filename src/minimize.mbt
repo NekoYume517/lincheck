@@ -658,6 +658,21 @@ fn[M : Model] first_ok_subset(
 }
 
 ///|
+/// 该 pool 上的见证搜索是否能**穷尽**（用于区分「不存在」与「没搜完」）。
+///
+/// 搜索只枚举 2/3 元子集，所以只有 `min_witness ∈ {2,3}` 且 `pool <= 3` 时
+/// 覆盖了全部候选；`min_witness > 3` 时一层都没枚举，`min_witness <= 1` 时
+/// 1 元层没有枚举，都不能声称穷尽。`pool < min_witness` 是平凡情形：下界本身
+/// 就排除所有子集。
+fn witness_search_exhaustive(pool_len : Int32, min_witness : Int32) -> Bool {
+  if pool_len < min_witness {
+    true
+  } else {
+    min_witness >= 2 && min_witness <= 3 && pool_len <= 3
+  }
+}
+
+///|
 /// 在 `pool` 里寻找满足下界 + 仍违规 + 可解释的最小见证（`None` = 找不到）。
 ///
 /// 搜索顺序（每一步都以 `witness_ok` 为唯一判据）：
@@ -668,10 +683,13 @@ fn[M : Model] first_ok_subset(
 ///    种子 ddmin 停在 3 条，池里另有一对 2 条见证时，旧实现直接返回 3 条）；
 /// 3. 以整份历史为起点再跑一次 ddmin —— ddmin 只能删，从种子出发无法
 ///    「长大」成可解释的见证，换一个更大的起点才有机会；
-/// 4. 全部失败返回 `None`：**如实报告**，绝不输出退化解。
+/// 4. 全部失败返回 `None`。`None` 只有在**可声明的穷尽规模**上才有「不存在」
+///    的语义（见 `witness_search_exhaustive`）：`min_witness ∈ {2,3}` 且
+///    `pool <= 3`，或 `pool < min_witness`。其余情况（含 2/3 元枚举被 cap
+///    跳过、4 元及以上未覆盖）只表示「没搜完」；`minimize_outcome` 会据
+///    `unknown` 转成 `Inconclusive`，不会谎报 `NoWitness`（LC-53）。
 ///
-/// 第 1 步得到 2 条（最常见）时不会触发组合枚举；只有它 >= 3 条时才枚举
-/// 更小的层，用来验证「没有更小的见证」。
+/// 第 1 步得到 2 条（最常见）时不会触发组合枚举；只有它 >= 3 条时才会\n/// 枚举更小的层，用来验证「没有更小的见证」。
 ///
 /// ## 第 3 步必须有 pool 规模上限（LC-46）
 ///
@@ -744,21 +762,39 @@ fn[M : Model] minimal_witness_trace(
     return Some(from_seed)
   }
   if min_witness <= 2 {
-    match
-      first_ok_subset(pool, model, config, min_witness, expl, 2, 48, unknown) {
-      Some(found) => return Some(found)
-      None => ()
+    if pool.length() > 48 {
+      // LC-53：这一步**没有执行**，不是「执行后没找到」。返回 None 时
+      // 必须把「未穷尽」带出去，否则 minimize_outcome 会谎报 NoWitness。
+      unknown.push(
+        "最小见证搜索未穷尽：pool=\{pool.length()} > 48，跳过 2 元子集枚举",
+      )
+    } else {
+      match
+        first_ok_subset(pool, model, config, min_witness, expl, 2, 48, unknown) {
+        Some(found) => return Some(found)
+        None => ()
+      }
     }
   }
   if min_witness <= 3 {
-    match
-      first_ok_subset(pool, model, config, min_witness, expl, 3, 14, unknown) {
-      Some(found) => return Some(found)
-      None => ()
+    if pool.length() > 14 {
+      unknown.push(
+        "最小见证搜索未穷尽：pool=\{pool.length()} > 14，跳过 3 元子集枚举",
+      )
+    } else {
+      match
+        first_ok_subset(pool, model, config, min_witness, expl, 3, 14, unknown) {
+        Some(found) => return Some(found)
+        None => ()
+      }
     }
   }
   // LC-46：整份历史当 ddmin 起点是 O(k³) 次 check，必须有上限。
   if pool.length() > MINIMAL_WITNESS_POOL_CAP {
+    // LC-53：同上 —— 跳过第 3 步时，None 只表示「没搜」，不表示「不存在」。
+    unknown.push(
+      "最小见证搜索未穷尽：pool=\{pool.length()} > \{MINIMAL_WITNESS_POOL_CAP}，跳过以整份历史为起点的 ddmin",
+    )
     return None
   }
   let from_pool = ddmin_bounded_trace(
@@ -772,6 +808,14 @@ fn[M : Model] minimal_witness_trace(
   )
   if witness_ok(from_pool, model, config, min_witness, expl, unknown) {
     return Some(from_pool)
+  }
+  if !witness_search_exhaustive(pool.length(), min_witness) {
+    // LC-53：`None` 只在穷尽搜索后才有「不存在」的语义。这里只枚举了 2/3 元
+    // 与 ddmin，4 元及以上没有覆盖 —— 必须把「没搜完」带出去，四态入口据此
+    // 给 Inconclusive，绝不谎报 NoWitness。
+    unknown.push(
+      "最小见证搜索未穷尽：pool=\{pool.length()}，只枚举 2/3 元子集（cap 48/14）并跑 ddmin，4 元及以上未覆盖；未穷尽不等于不存在",
+    )
   }
   None
 }
@@ -967,9 +1011,10 @@ pub(all) enum MinimizeOutcome {
   Consistent
   /// 历史违规，且找到了最小见证
   MinViolation(Violation)
-  /// 历史违规，但不存在满足下界与可解释性的见证
+  /// 历史违规，且在**可声明的穷尽规模**上确实不存在满足下界与可解释性的见证
+  /// （当前：`pool < min_witness`，或 `min_witness ∈ {2,3}` 且 `pool <= 3`）
   NoWitness
-  /// 未下结论（预算耗尽、响应证据不完整或区间非法）
+  /// 未下结论（预算耗尽、响应证据不完整、区间非法，或最小化搜索未穷尽）
   Inconclusive(String)
 }
 
@@ -1095,7 +1140,7 @@ fn[M : Model] minimize_opt(
       Some(
         no_witness(
           history.operations,
-          "检查未能给出结论（\{reason}），无法最小化；返回全部操作供人工查看。",
+          "最小化未能给出结论（\{reason}）；无法最小化，返回全部操作供人工查看。",
         ),
       )
   }
@@ -1151,7 +1196,7 @@ fn[M : Model] minimize_by_process_opt_with_config(
       Some(
         no_witness(
           history.operations,
-          "检查未能给出结论（\{reason}），无法最小化；返回全部操作供人工查看。",
+          "最小化未能给出结论（\{reason}）；无法最小化，返回全部操作供人工查看。",
         ),
       )
     Violation(v) => {
@@ -1202,7 +1247,7 @@ fn[M : Model] minimize_by_process_opt_with_config(
             Some(
               no_witness(
                 history.operations,
-                "检查未能给出结论（\{unknown[0]}），无法最小化；返回全部操作供人工查看。",
+                "最小化未能给出结论（\{unknown[0]}）；无法最小化，返回全部操作供人工查看。",
               ),
             )
           } else {

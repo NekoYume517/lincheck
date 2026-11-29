@@ -711,10 +711,10 @@ fn cmd_minimize(cli : Cli) -> Int32 raise {
       } else {
         println("? UNKNOWN  \{reason}")
         println(
-          "  无法最小化：检查本身没有给出结论，因此不存在可输出的见证。",
+          "  无法最小化：后续搜索没有给出结论，这不等于不存在合格见证。",
         )
         println(
-          "  提示：--budget-ms 给得太小或历史过大时会出现这种情况；放开预算后重跑。",
+          "  提示：--budget-ms 太小、历史过大或搜索规模超出枚举上限时会出现这种情况；放开预算或缩小历史后重跑。",
         )
       }
       EXIT_UNKNOWN

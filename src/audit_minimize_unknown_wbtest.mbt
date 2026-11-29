@@ -173,7 +173,7 @@ test "minimize unknown: 后续探针超时不得伪报不存在见证" {
   // 旧 Violation 载体也必须如实写「未完成」，不能写「没有任何子集」。
   let model = TimeoutRegister::{ applications: [0], fast_applications: 2, }
   let result = minimize_with(h, model, config)
-  assert_true(result.explanation.contains("检查未能给出结论"))
+  assert_true(result.explanation.contains("未能给出结论"))
   assert_true(result.explanation.contains("超过时间预算"))
   assert_true(!result.explanation.contains("没有任何子集"))
 }
