@@ -15,7 +15,7 @@
 //
 // 另一条对照把 `NoWitness` 的**可声明边界**钉住：4 条池没有见证，但实现只枚举
 // 2/3 元、4 元层没覆盖 → Inconclusive；2 条池的 2 元枚举就是全部候选 → NoWitness。
-// 席位（provable none）只在 pool < min_witness，或 min_witness ∈ {2,3} 且
+// 边界（provable none）只在 pool < min_witness，或 min_witness ∈ {2,3} 且
 // pool <= 3 时成立（minimize.mbt 的 witness_search_exhaustive）。
 //
 // 依赖 `lc52_minimize_oracle_test.mbt` 里的 lc52_* 助手（同包白盒）。
