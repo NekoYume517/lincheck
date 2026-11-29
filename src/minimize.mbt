@@ -664,11 +664,14 @@ fn[M : Model] first_ok_subset(
 /// 1. 对 `check` 给出的种子做带守卫的 ddmin —— 常见路径，种子本来就合格；
 /// 2. 按**规模从小到大**枚举 2 元、3 元子集 —— 种子不合格时，全局最小见证
 ///    往往就在这两层（例如「写先完成却读到旧值」的经典反例就是一对）；
+///    第 1 步合格时这两层也照跑，用来**拒绝更大的种子结果**（LC-52：
+///    种子 ddmin 停在 3 条，池里另有一对 2 条见证时，旧实现直接返回 3 条）；
 /// 3. 以整份历史为起点再跑一次 ddmin —— ddmin 只能删，从种子出发无法
 ///    「长大」成可解释的见证，换一个更大的起点才有机会；
 /// 4. 全部失败返回 `None`：**如实报告**，绝不输出退化解。
 ///
-/// 第 1 步覆盖了绝大多数历史，因此正常调用不会触发组合枚举。
+/// 第 1 步得到 2 条（最常见）时不会触发组合枚举；只有它 >= 3 条时才枚举
+/// 更小的层，用来验证「没有更小的见证」。
 ///
 /// ## 第 3 步必须有 pool 规模上限（LC-46）
 ///
@@ -720,6 +723,24 @@ fn[M : Model] minimal_witness_trace(
     unknown,
   )
   if witness_ok(from_seed, model, config, min_witness, expl, unknown) {
+    // LC-52：第 1 步只保证「从种子出发的 1-minimal」，不保证是 pool 里的
+    // 全局最小 —— 种子 ddmin 停在 3 条时，池里可能另有一对 2 条见证。
+    // 文档的搜索顺序是「按规模从小到大」，所以比 from_seed 更小的 2/3 元
+    // 枚举必须先跑，再接受 from_seed。（oracle 用例钉住 3→2 与 4→3。）
+    if min_witness <= 2 && from_seed.length() > 2 {
+      match
+        first_ok_subset(pool, model, config, min_witness, expl, 2, 48, unknown) {
+        Some(found) => return Some(found)
+        None => ()
+      }
+    }
+    if min_witness <= 3 && from_seed.length() > 3 {
+      match
+        first_ok_subset(pool, model, config, min_witness, expl, 3, 14, unknown) {
+        Some(found) => return Some(found)
+        None => ()
+      }
+    }
     return Some(from_seed)
   }
   if min_witness <= 2 {

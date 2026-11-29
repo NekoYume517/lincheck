@@ -164,7 +164,7 @@ lincheck selfcheck --model register --seeds 100
 
 ## 最小反例
 
-Jepsen 的报告动辄几千行，人能看懂的往往只有五行。`lincheck` 在发现违规后做 **delta debugging**：反复尝试删掉操作，只要仍然违规就保留删除，最终得到最小子集。
+Jepsen 的报告动辄几千行，人能看懂的往往只有五行。`lincheck` 在发现违规后做 **delta debugging**：反复尝试删掉操作，只要仍然违规就保留删除，得到 1-minimal 子集；如果池里还存在更小的 2 元/3 元合格见证（枚举上限分别是 48 / 14 条池），会继续压到它——在这两层的覆盖规模内，结果就是真最小。更大的池只做 ddmin，不声称全局最小（见 `REPORT.md` 的 oracle 一节）。
 
 实际输出（`moon run cmd/lincheck -- minimize --history examples/register_bad.jsonl --model register`，原样粘贴）：
 
