@@ -1,7 +1,7 @@
 # lincheck 缺陷审计报告（2026-11-21）
 
 > 历史轮次见 `git log` 与 `audit/2026-11-19`、`audit/2026-11-20`、`audit/2026-11-21`；
-> 本文件只记当前轮，正文不含旧内容。
+> 本文件按轮追加：下面是 2026-11-21 轮；**2026-11-29 的 minimize oracle 轮见文末**。
 
 ## 结论
 
@@ -170,3 +170,102 @@ JSON 取 `cause`、文本取 `text`。成因放**新增**的 `cause` 键（`data
 `D:\code\moonbit\audit\2026-11-21\lincheck`：`REPORT.md`（本轮完整版）、
 `evidence/`（红/绿日志、CLI 前后对比、计时表、`bin-before.exe` / `bin-after.exe`、
 `fixtures/`）。
+---
+
+## 2026-11-29 · LC-52 ~ LC-55：minimize 的独立 oracle
+
+上一轮（`HANDOVER.md` §34.3 第 1 条）把 LC-46 的真修法卡在「没有 oracle」上：
+无法证明补全段找到的见证确实最小，硬写「必须最小」的判据就是假契约。本轮
+**只做 oracle**，不动 minimize 的策略；结论如下，下一轮可直接接着做。
+
+### oracle 是什么
+
+仓库外的独立 Python 参考
+（`D:\code\moonbit\audit\2026-11-29-round35\lincheck-oracle\oracle.py`）：
+
+- 线性一致性**独立实现**：枚举排列 + WGL 候选条件（`start <= 剩余 end 最小值`）
+  + 状态 fold；不调用 MoonBit 代码；
+- 按本仓对「见证」的定义判定：`|S| >= MIN_WITNESS`、`check(S)` 违规、
+  `explainable(S)`（每个「单看违规」的 op 都有同伴使二元组线性一致）；
+- 对 pool <= 6 **枚举全部子集**，返回真最小规模与**该规模下所有见证**（平局是
+  集合，不是单个）；
+- 生成两个 MoonBit 回归测试，数据与期望全部来自 oracle：
+  `src/lc52_minimize_oracle_test.mbt`（7 条）、`src/lc53_minimize_cap_test.mbt`（2 条）。
+  另有 2 条非 oracle 生成的文档判据：`src/readme_overlap_claim_test.mbt`（LC-55）。
+- 复现：`python oracle.py`，然后 `cd lincheck && moon fmt`（生成器不保证格式，
+  门禁含 `moon fmt --check`）。
+
+### 覆盖规模（可判定的边界）
+
+| 口径 | 规模 | 用例 |
+| --- | --- | --- |
+| 全子集枚举 | pool <= 6 | 10 个随机池（最小 2 / 最小 3 / 无见证各若干） |
+| 逐子集与 `check_with` 对拍 | 6 条 register / 4 条 set | 64 + 16 = 80 个子集，全部逐一比对 |
+| 2 元见证 | pool = 201 | 定点池，「201 选 2」= 20100 次判定 |
+| 3 元见证 | pool = 7 | 定点池（实现的三元枚举 cap 是 14） |
+
+平局语义：oracle 返回同一规模的全部见证；测试只要求实现返回**其中之一**，
+并用一个「两对都最小」的定点用例钉住（先断言并列集合长度 > 1，防退化成单解）。
+
+**为什么停在 pool = 6**：全子集是 2^n，再大就不能在测试里穷尽；pool 更大时只做
+按规模扫描（2 元到 201、3 元到 7）。更大 pool 的「全局最小」本轮**没有** oracle，
+因此也不写判据、不做声称。
+
+### oracle 直接抓到的两条真错（均已修，每条都有改前会红的测试）
+
+1. **非最小（LC-52）**：`minimal_witness` 第 1 步 ddmin 成功就 `return`，
+   文档写的「按规模从小到大」从未执行。反例：种子 ddmin 停在 3 条，池里另有
+   一对 2 条见证 → 旧实现返回 3 条；4/3 条同理。修法：`from_seed` 合格且
+   长度 > 2 时先枚举 2 元（> 3 时再枚举 3 元），再接受种子结果。
+   红：`规模 3 != oracle 最小规模 2`；绿：order / triple / 随机池全过。
+2. **假 `NoWitness`（LC-53）**：201 条池里确有一对合格见证（下标 0 与 2），
+   但 2 元枚举（pool > 48）、3 元枚举（pool > 14）、整池 ddmin（pool > 200）
+   全被 cap 跳过，`None` → `NoWitness`，等于声称「不存在」。`API.md` §4 明确
+   禁止在探针未穷尽时报 `NoWitness`。修法不只是「cap 跳过时写 unknown」：
+   `NoWitness` 的语义收紧为**已穷尽证明不存在**，只在
+   `pool < min_witness` 或 `min_witness ∈ {2,3} 且 pool <= 3` 时成立
+   （`witness_search_exhaustive`）；其余情况（含 4 元及以上未覆盖）一律
+   `Inconclusive`，CLI 文案改成「不等于不存在合格见证」。测试两条：
+   ① 201 条全量 → `Inconclusive`，同一历史剪掉 `W=0` → `MinViolation` 2 条
+   （正对照，证明「没找到」是搜索受限）；② 4 条池未穷尽 → `Inconclusive`，
+   2 条池可穷尽 → `NoWitness`。红：`搜索未穷尽时不得给出 NoWitness`；
+   绿：`Inconclusive`。
+
+### 顺带查到的两条（不是 oracle 抓的）
+
+3. **计数锁漏第三种写法（LC-54）**：`PLAN.md` 的「当前 347 个全绿」从第 21 轮
+   起就漂着（真实 365），锁只认「`# N 个测试`」与「`N 测试全绿`」。补上
+   「`N 个全绿`」后锁先红（`PLAN.md quotes 347 tests, the tree has 365`），
+   再把数字改到本轮终态 376 转绿。
+4. **README 的重叠写断言自相矛盾（LC-55）**：开头用 `[0,10] / [5,15] / [20,30]`
+   的重叠写举例，说读到 1「不可能」；算法一节又写「重叠时读到 1 完全合法」。
+   代码实测这份历史 `linearizable`（全序 B 写 -> A 写 -> 读），旧文案是错的。
+   改成「重叠时合法；写不重叠（10 < 12）时读到 1 才违例」，并加
+   `src/readme_overlap_claim_test.mbt` 两条判据锁住两种区间。
+
+### 环境事实（本地限制，不是产品缺陷）
+
+- `moon test --target js` 在默认 Node 堆下**首跑可能因内存不足假红**；外部复审
+  把堆调到 4 GB 后 365 项全过。本机本轮默认堆跑 376 项也是绿的，但下一轮若在
+  CI/低内存机器上看到 js 门禁红，先用
+  `NODE_OPTIONS=--max-old-space-size=4096` 重跑，不要当成产品缺陷。
+  建议 CI 显式设置该变量。
+
+### 刻意没做（重要）
+
+- **没有改 minimize 的策略**：仍是「带守卫 ddmin（种子）+ 2/3 元枚举 + 整池
+  ddmin」，`minimal_witness(seed=[], pool=508)` 仍返回 `None`。区别是它现在被
+  如实解释为「未穷尽」，四态入口给 `Inconclusive`，不再是假 `NoWitness`；
+  `NoWitness` 现在只在 pool <= 3（或下界本身就排除）时出现。
+- **没有扩大 48 / 14 / 200 三个 cap**：2 元 201 条已是 20100 次判定，再大就会把
+  minimize 从毫秒级拖到秒级；要支持更大 pool 的全局最小，需要新的剪枝或下界，
+  不是继续加 cap。
+- **没有给已发布的库加依赖**：oracle 脚本在仓库外，两个测试文件只含常量；
+  `src/moon.pkg` 仍未 import `x/fs`。
+
+### 下一步
+
+1. 用这个 oracle 评估 `§34.3` 提的「先无守卫 ddmin 缩到极小，再向上补全」：
+   在 pool <= 6 的随机池上比较最小规模与判定次数，再决定要不要换策略；
+2. 若要声称 4 元及更大的最小性，先给出「不存在更小见证」的可判定判据；
+   在那之前，文档只承诺 2/3 元两层覆盖规模内的最小。
