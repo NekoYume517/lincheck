@@ -656,10 +656,7 @@ fn count_order_facts(ops : Array[Operation]) -> Int64 {
   ends.sort()
   let mut total = 0L
   for op in ops {
-    let mut c = count_ends_before(ends, op.start).to_int64()
-    if op.end < op.start {
-      c = c - 1L
-    }
+    let c = count_ends_before(ends, op.start).to_int64()
     total = total + c
   }
   total

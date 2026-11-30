@@ -62,7 +62,7 @@ moon test
 moon run cmd/lincheck -- check --history examples/register_ok.jsonl --model register
 
 # 看时间轴
-moon run cmd/lincheck -- visualize --history examples/register_bad.jsonl
+moon run cmd/lincheck -- visualize --history examples/register_bad.jsonl --model register
 
 # 自检：生成的合法历史必须全部通过
 moon run cmd/lincheck -- selfcheck --model register --seeds 100
@@ -92,7 +92,12 @@ lincheck selfcheck --model register --seeds 100
 
 `--ops` 是**每个客户端**的操作数：`--processes 3 --ops 10` 产出 30 条操作（总数 = `processes × ops`）。`processes × ops` 超出 Int32 时报用法错误（退出码 `2`），不会静默生成一份规模不对的历史。
 
-`--model` 是**必填**参数（`check`/`minimize`/`visualize` 还要 `--history`）：缺失时报 `用法错误: 缺少 --model` 并退出 `2`。它不看默认值——少写 `--model` 会拿 `register` 去判一份 `queue` 历史，把合法历史判成违规（退出 `1`）并给出「请检查历史初值假设」的错误诊断。
+`--model` 是**必填**参数（`check`/`minimize`/`visualize` 还要 `--history`）：缺失时报 `用法错误: 缺少 --model` 并退出 `2`。它不看默认值——少写 `--model` 会拿 `register` 去判一份 `queue` 历史，把合法历史判成违规（退出 `1`）并给出「请检查历史初值假设」的错误诊断。缺少必填参数时，诊断只写入 stderr，stdout 保持为空；尤其 `gen` 即使被重定向，也不会把帮助文本写进 JSONL：
+
+```bash
+lincheck gen --processes 3 --ops 10 --seed 42 > history.jsonl
+# 缺 --model：exit 2，history.jsonl 为空；stderr 显示用法错误
+```
 
 退出码：`0` 线性一致 / `1` 发现违规 / `2` 用法错误 / `3` 结论未知 / `4` 输入数据错误。
 

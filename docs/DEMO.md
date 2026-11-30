@@ -22,7 +22,7 @@ moon version
 
 ```bash
 moon check
-moon test      # 381 个测试
+moon test      # 383 个测试
 moon build --target wasm
 ```
 

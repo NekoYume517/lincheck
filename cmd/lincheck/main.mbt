@@ -316,7 +316,7 @@ fn usage() -> Unit {
     "  lincheck check     --history <file.jsonl> --model <m> [--budget-ms N] [--json]",
   )
   println("  lincheck minimize  --history <file.jsonl> --model <m> [--json]")
-  println("  lincheck visualize --history <file.jsonl>")
+  println("  lincheck visualize --history <file.jsonl> --model <m>")
   println(
     "  lincheck gen       --model <m> --processes N --ops N --seed N [--consistent|--random|--inject] [--concurrency F]",
   )
@@ -548,6 +548,7 @@ fn resolve_model(cli : Cli) -> Result[@lib.AnyModel, String] {
 
 ///|
 /// 解析模型，失败时打印到 stderr 并返回 None 供调用方提前退出。
+/// （`run()` 在命令分派前校验 `--model` 是否显式出现，避免缺参时走到这里。）
 fn require_model(cli : Cli) -> @lib.AnyModel? {
   match resolve_model(cli) {
     Ok(m) => Some(m)
@@ -1601,9 +1602,9 @@ pub fn run(argv : Array[String]) -> Int32 {
       // 报用法错误（2），与 `--history` 缺省时的 `Failure("缺少 --history")` 同口径。
       let missing = missing_required_flag(c.command, c.used)
       if missing != "" {
+        // 缺必填参数时只把诊断写到 stderr；usage() 用 println 输出，
+        // 对 gen 尤其会污染重定向到 JSONL 文件的 stdout。
         eprintln("用法错误: 缺少 \{missing}")
-        eprintln("")
-        usage()
         return EXIT_USAGE
       }
       let result : Int32 = try {
