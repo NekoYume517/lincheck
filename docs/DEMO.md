@@ -22,11 +22,11 @@ moon version
 
 ```bash
 moon check
-moon test      # 383 个测试
+moon test      # 384 个测试
 moon build --target wasm
 ```
 
-预期：`Total tests: 381, passed: 381, failed: 0.`
+预期：`Total tests: 384, passed: 384, failed: 0.`
 
 ## 二、看核心判定
 
@@ -54,7 +54,7 @@ register_bad:  W=1 [0,10]   W=2 [12,20]   R→1 [30,40]     ✗
 ## 三、看时间轴
 
 ```bash
-moon run cmd/lincheck -- visualize --history examples/register_bad.jsonl
+moon run cmd/lincheck -- visualize --history examples/register_bad.jsonl --model register
 ```
 
 预期（原样粘贴，`proc 1` 那行行尾的补齐空格已省略；完整输出后面还有「冲突操作」「解释文本」「时间约束」三段）：

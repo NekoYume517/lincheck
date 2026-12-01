@@ -87,12 +87,20 @@ fn lc_quoted_totals(doc : String) -> Array[Int32] raise {
   let text = @fs.read_file_to_string(doc)
   let out : Array[Int32] = []
   for line in text.split("\n") {
-    let trimmed = line.trim_start()
-    if trimmed.has_prefix("Total tests:") {
-      let n = lc_leading_number(trimmed[13:].trim_start().to_owned())
-      if n >= 0 {
-        out.push(n)
+    // `Total tests: N` 可能被行内前缀挡住（`docs/DEMO.md` §一 的
+    // `预期：\`Total tests: 381, …\`` 就是这样）。旧实现只看行首，于是这一处
+    // 从 381 起一直漂着却没有任何测试会红（LC-57）：锁必须在**任意位置**
+    // 认出这一声明，否则「文档里的测试条数必须等于真实条数」就是空转。
+    let line_text = line.to_owned()
+    match line_text.find("Total tests:") {
+      Some(idx) => {
+        let after = line_text.substring(start=idx + 12).trim_start().to_owned()
+        let n = lc_leading_number(after)
+        if n >= 0 {
+          out.push(n)
+        }
       }
+      None => ()
     }
     // 只认「紧邻」的当前态写法，不做关键词猜：
     //   1. `<任意前缀> # N 个测试`  —— `#`、数字、标记三者紧挨；
