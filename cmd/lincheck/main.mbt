@@ -1126,12 +1126,16 @@ fn selfcheck_header(
 /// - 「注入违规被发现：a / b」的 b 是**真的做过注入的 seed 数**（不是 `seeds`），
 ///   两者在 n ≥ 1 时相等（`src/audit_inject_invariant_test.mbt`），但语义不同，
 ///   所以分母用 `injected`；
-/// - `injected < seeds` 时补一行诊断：那时 PASS 会变成无证据通过，必须说出原因。
+/// - `injected < seeds` 时补一行诊断：那时 PASS 会变成无证据通过，必须说出原因；
+/// - `injected_unknowns > 0` 时同样补一行（LC-60）：注入复检**没跑出结论**
+///   既不是「检出」也不是「漏检」，必须显式说出来，否则读者会拿
+///   `injected - injected_missed` 的差值去猜「那几条去哪了」。
 fn selfcheck_body(
   violations : Int32,
   unknowns : Int32,
   injected : Int32,
   injected_missed : Int32,
+  injected_unknowns : Int32,
   seeds : Int32,
 ) -> String {
   let failed = violations + unknowns
@@ -1142,8 +1146,13 @@ fn selfcheck_body(
   lines.push("    - 误判违规：\{violations}")
   lines.push("    - 结论未知：\{unknowns}")
   lines.push(
-    "  · 注入违规被发现：\{injected - injected_missed} / \{injected}",
+    "  · 注入违规被发现：\{injected - injected_missed - injected_unknowns} / \{injected}",
   )
+  if injected_unknowns > 0 {
+    lines.push(
+      "    - 注入复检未知：\{injected_unknowns}（注入历史没跑出结论，不是漏检；退出码按「没有结论」记 3）",
+    )
+  }
   if injected < seeds {
     // 防御性诊断（当前不可达，见 src/audit_inject_invariant_test.mbt 的可证明性）：
     // 一旦注入模板改坏到「合法历史改不动」，PASS 会变成无证据通过，
@@ -1179,6 +1188,7 @@ fn cmd_selfcheck(cli : Cli) -> Int32 {
   let mut unknowns = 0
   let mut injected = 0
   let mut injected_missed = 0
+  let mut injected_unknowns = 0
   while seed <= total {
     // 并发度在 0..1 之间轮转，覆盖串行到完全并发
     let conc = (seed % 11).to_double() / 10.0
@@ -1216,9 +1226,15 @@ fn cmd_selfcheck(cli : Cli) -> Int32 {
     }
     if injected_changed {
       injected = injected + 1
+      // 三态必须分开记（LC-60）：注入历史**没跑出结论**（预算耗尽）既不是
+      // 「检出」也不是「漏检」。旧实现把 `Unknown` 也折进 `injected_missed`，
+      // 于是慢机器上 `selfcheck` 会以 **1（「检查器真的错了」）** 退出，而实际上
+      // 检查器什么都没说 —— 与 `docs/exit-codes.md`「3 不能被四舍五入到任何
+      // 邻居」直接冲突，也是把「机器慢」误报成「工具坏」。
       match @lib.check(bad, model, @lib.CheckConfig::default()) {
         @lib.Violation(_) => ()
-        _ => injected_missed = injected_missed + 1
+        @lib.Unknown(_) => injected_unknowns = injected_unknowns + 1
+        @lib.Linearizable => injected_missed = injected_missed + 1
       }
     }
     seed = seed + 1
@@ -1233,10 +1249,12 @@ fn cmd_selfcheck(cli : Cli) -> Int32 {
     ),
   )
   println(
-    selfcheck_body(violations, unknowns, injected, injected_missed, total),
+    selfcheck_body(
+      violations, unknowns, injected, injected_missed, injected_unknowns, total,
+    ),
   )
   let code = selfcheck_verdict(
-    violations, unknowns, injected_missed, injected, total,
+    violations, unknowns, injected_missed, injected_unknowns, injected, total,
   )
   if code == EXIT_OK {
     println("结果：PASS")
@@ -1263,10 +1281,15 @@ fn cmd_selfcheck(cli : Cli) -> Int32 {
 /// 于是 CI 拿到同一个 `1` 时无法区分「检查器判错了」和「这台机器上没跑完」，
 /// 与 `docs/exit-codes.md`「3 不能被四舍五入到任何邻居」直接冲突
 /// （2026-11-21 审计 LC-25）。
+///
+/// `injected_unknowns` 是同一族缺陷的第二端（LC-60）：注入复检的 `Unknown`
+/// 曾经被折进 `injected_missed`，于是**慢机器**会让 `selfcheck` 以 1 退出并
+/// 自称「漏检注入的违规」—— 检查器其实什么都没说。`3` 才对。
 fn selfcheck_verdict(
   violations : Int32,
   unknowns : Int32,
   injected_missed : Int32,
+  injected_unknowns : Int32,
   injected : Int32,
   total : Int32,
 ) -> Int32 {
@@ -1278,7 +1301,7 @@ fn selfcheck_verdict(
   if injected != total {
     return EXIT_VIOLATION
   }
-  if unknowns > 0 {
+  if unknowns > 0 || injected_unknowns > 0 {
     return EXIT_UNKNOWN
   }
   EXIT_OK

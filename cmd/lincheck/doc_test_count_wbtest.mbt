@@ -156,17 +156,52 @@ fn lc_quoted_totals(doc : String) -> Array[Int32] raise {
         out.push(n3)
       }
     }
+    // 第四种写法（DOC-3）：`<数字> 个用例` —— `README.md` 的环境说明就是这句
+    // （「本仓在 `moonc v1.0.0-rc1` 上 384 个用例在 wasm/wasm-gc/js 三个后端
+    // 全过」）。旧实现只认前三种，于是**README 的计数从头到尾在锁外**：
+    // 它漂到任何数字都不会有测试变红，而 README 恰恰是评审第一眼看的文件。
+    let mut seen4 = 0
+    let mut before4 = ""
+    for part in line.split("个用例") {
+      if seen4 == 0 {
+        before4 = part.to_owned()
+      }
+      seen4 = seen4 + 1
+    }
+    if seen4 > 1 {
+      let n4 = lc_trailing_number(before4.trim_end().to_owned())
+      if n4 >= 0 {
+        out.push(n4)
+      }
+    }
   }
   out
 }
 
 ///|
-test "docs: DEMO 与 PLAN 里每一处测试条数都等于源码树真实条数" {
+/// **当前态**文档清单：其中每一处测试条数都必须等于源码树的真实条数。
+///
+/// 为什么是这三份、不是「所有提到数字的 .md」：`REPORT.md` 是逐轮审计日志，
+/// 里面的数字是**当时**的快照（例如第 21 轮的「347 个全绿」），改它会篡改历史
+/// 记录。`API.md` / `CONTRACT-FIX.md` / `MOONBIT-GUIDE.md` / `docs/algorithm.md`
+/// / `docs/exit-codes.md` 不谈测试条数。
+///
+/// 清单本身要由下面的守护用例盯着：漏一份（README 就漏过一整年）与写错一个
+/// 数字是同一件事 —— 评审照着它对数会以为少了 N 条。
+///
+/// 写成函数而不是 `const`：`const` 只允许不可变基本类型，`Array[String]`
+/// 会报 `[4143] Array[String] is not a valid constant type`。
+fn doc_count_files() -> Array[String] {
+  ["docs/DEMO.md", "PLAN.md", "README.md"]
+}
+
+///|
+test "docs: 每一份当前态文档里每一处测试条数都等于源码树真实条数" {
   let actual = lc_test_block_count() catch { _ => -1 }
   // 哨兵：树里确实有几百条测试，坏掉的读取器不能以 `0 == 0` 混过。
   assert_true(actual > 150)
   let mut checked = 0
-  for doc in ["docs/DEMO.md", "PLAN.md"] {
+  for doc in doc_count_files() {
     let quoted : Array[Int32] = lc_quoted_totals(doc) catch { _ => [] }
     for n in quoted {
       checked = checked + 1
@@ -177,6 +212,25 @@ test "docs: DEMO 与 PLAN 里每一处测试条数都等于源码树真实条数
   }
   // 至少抽到一处，否则上面是空转（两个文件都没写过计数也得红）。
   assert_true(checked > 0)
+}
+
+///|
+/// 清单守护（DOC-3）：当前态文档必须**每一份都在扫描表里**，且**每一份都能
+/// 抽出至少一处计数**。
+///
+/// 两个失败面各是一类真实事故：
+/// 1. **漏一份** —— `README.md` 从头到尾不在表里，它的计数怎么写都没人管；
+/// 2. **抽出 0 处** —— 措辞一改（例如把「384 个用例」改成「三百多条用例」），
+///    锁对该文件就静默空转，仍然全绿。第 2 条与 LC-54 记的「第三种写法漏认」
+///    是同一族：能从锁里「走出去」的措辞，必须让锁自己红。
+test "docs: 当前态文档清单完整，且每一份都真的能抽出计数（DOC-3）" {
+  for doc in ["README.md", "PLAN.md", "docs/DEMO.md"] {
+    assert_true(doc_count_files().contains(doc))
+  }
+  for doc in doc_count_files() {
+    let quoted : Array[Int32] = lc_quoted_totals(doc) catch { _ => [] }
+    assert_true(quoted.length() > 0)
+  }
 }
 
 ///|

@@ -365,6 +365,26 @@ fn poll_due(explored : Int32) -> Bool {
 }
 
 ///|
+/// 测试用的**强制超时节点**：第 N 个搜索节点**确定地**看到「截止已到」。
+/// `0` = 关闭（生产路径恒为 0）。
+///
+/// 为什么需要它（LC-59）：`poll_deadline` 的唯一判据是 `@env.now() >= deadline`，
+/// 而「超时恰好落在**完成节点**上」这个状态在真实时钟下不可控 —— 要稳定复现
+/// 只能靠「造一份刚好跑 1 ms 的历史」，那等于把机器速度写进断言（LC-13 的
+/// 教训：`explored <= 64` 在更快的机器上必红）。
+///
+/// 这个钩子把「第几个节点超时」变成**纯输入**：与时钟、与机器快慢都无关，
+/// 于是「完成节点上的超时」可以逐节点精确构造（单操作历史的节点 2 就是
+/// `depth == total`）。生产路径上它只是一次整数比较，不改变任何语义 ——
+/// 与 `cache_key_calls` / `max_fold_depth_val` 同口径。
+///
+/// 白盒用例直接写 `forced_timeout_node.val = n`（同包可见），因此这里不需要
+/// 一个只被测试调用的 `pub fn` —— 那种函数在非测试构建里会报
+/// `unused_value`，而把它 `pub` 出去等于给已发布的库加一个「让检查超时」的
+/// 入口，收益远小于代价。
+let forced_timeout_node : Ref[Int32] = { val: 0, }
+
+///|
 /// 超时轮询：按 `poll_due` 的三档粒度看时钟。
 ///
 /// ## 缺陷形态（2026-11-12 第七节遗留第 1 条 / 本轮 L-1）
@@ -379,6 +399,12 @@ fn poll_due(explored : Int32) -> Bool {
 /// 已经过期。这是理论下限——一个节点内部的 `apply`/候选排序/缓存键不可
 /// 中断，所以「超出不超过一个节点的耗时」已经是这条路径能做到的最好结果。
 fn poll_deadline(ctx : SearchState) -> Unit {
+  // 测试钩子（见 `forced_timeout_node`）：把「第几个节点超时」变成纯输入。
+  // 生产路径上 `forced_timeout_node.val == 0`，这里只多一次整数比较。
+  let forced = forced_timeout_node.val
+  if forced > 0 && ctx.explored >= forced {
+    ctx.timed_out = true
+  }
   if !ctx.no_deadline && !ctx.timed_out && poll_due(ctx.explored) {
     if @env.now() >= ctx.deadline {
       ctx.timed_out = true
@@ -503,17 +529,26 @@ fn[M : Model] dfs(
     let top = stack.length() - 1
     let frame = stack[top]
 
-    // ---- 0. 节点入口：记账 + 超时 + 终止 + 缓存 + 候选 ----
+    // ---- 0. 节点入口：记账 + 终止 + 超时 + 缓存 + 候选 ----
     if not(frame.expanded) {
       ctx.explored = ctx.explored + 1
-      poll_deadline(ctx)
-      if ctx.timed_out {
-        return false
-      }
+      // **终止检查必须在预算检查之前**（LC-59）。旧顺序是「看预算 → 超时就
+      // `return false` → 再看是否走完」，于是截止时刻恰好落在 `depth == total`
+      // 那个节点上时，函数在**已经能给出结论**的情况下返回失败，`check_with`
+      // 再按 `timed_out` 把结论改写成 `Unknown`。
+      //
+      // 这不是「超时了所以不知道」：合法全序已经找到，答案不在预算里。危害是
+      // **结论随机器速度抖动** —— 同一份历史，快机器给 `Linearizable`、慢一点
+      // 给 `Unknown`。产品的判定不该由机器快慢决定，所以「已经证明」优先于
+      // 「预算到点」。
       if frame.depth == total {
         // 找到合法全序。深层已记录最长前缀，上层记录是 no-op，可直接返回。
         record_progress(ctx, frame.depth, path, frame.node_state, -1, Nil)
         return true
+      }
+      poll_deadline(ctx)
+      if ctx.timed_out {
+        return false
       }
       // **缓存键惰性化**（LC-39）：旧实现在每个节点入口无条件构造键
       //（长度 O(操作数)），而键只在两处真的被用到——查缓存、以及「全部候选
@@ -1069,6 +1104,16 @@ pub fn[M : Model] check_with(
   let path : Array[Int32] = []
   let ok = dfs(ctx, model, ops, remaining, model.init(), 0, path, config)
 
+  // **已找到的证明优先于预算**（LC-59）。
+  //
+  // 今天 `dfs` 的节点入口顺序保证 `ok == true ⇒ ctx.timed_out == false`
+  //（完成节点在预算检查**之前**就返回了），所以这一支是**防御性**的：它把
+  //「证明优先」这条不变量落在**决策处**，而不是依赖 `dfs` 的内部顺序 ——
+  // 顺序一旦被人改回去，这里仍然不会把已证明的结论降级成 `Unknown`。
+  // 反过来 `ok == false && timed_out == false` 才是「确定失败」，仍走 `Violation`。
+  if ok {
+    return Linearizable
+  }
   if ctx.timed_out {
     return Unknown(
       "超过时间预算 " +
@@ -1077,9 +1122,6 @@ pub fn[M : Model] check_with(
       ctx.explored.to_string() +
       " 个搜索节点）",
     )
-  }
-  if ok {
-    return Linearizable
   }
   Violation(build_violation(ctx, ops, model.name()))
 }
@@ -1174,6 +1216,12 @@ pub fn[M : Model] check_with_stats(
     timed_out: ctx.timed_out,
   }
 
+  if ok {
+    // 与 `check_with` 同序（LC-59），理由见那处注释：今天是防御性顺序。
+    // `stats.timed_out` 不因结论好看而被改写 —— 它报的是「截止时刻到过没有」，
+    // 与「有没有结论」是两件事。
+    return (Linearizable, stats)
+  }
   if ctx.timed_out {
     // 与 check_with 的文案保持一致（LC-A5，2026-11-10 审计）：两个入口
     // 对同一现象应给出同样的可诊断信息，节点数是调预算的依据。
@@ -1187,9 +1235,6 @@ pub fn[M : Model] check_with_stats(
       ),
       stats,
     )
-  }
-  if ok {
-    return (Linearizable, stats)
   }
   (Violation(build_violation(ctx, ops, model.name())), stats)
 }

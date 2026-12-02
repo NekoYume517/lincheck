@@ -648,6 +648,14 @@ fn count_ends_before(ends : Array[Int64], x : Int64) -> Int32 {
 /// `end < start` 的非法区间在 `check` 入口就被拦掉了；这里仍按定义减掉操作
 /// 自身，免得它把自己算成一条事实（`order_facts` 收到的是各入口筛过的操作，
 /// 但这是一条纯函数，不该依赖调用方的保证）。
+///
+/// **那条承诺曾经没有兑现**（LC-58）：旧实现只把「有多少条 `end < b.start`」
+/// 求和，对一条合法操作（`end >= start`）自己那条恒不成立、看不出问题；但对
+/// 非法区间（`start=10 / end=5`），它自己的 `end` 就落在自己的 `start` 之前，
+/// 于是被数成一条「它先于它自己」的事实。注释写着「按定义减掉操作自身」，
+/// 代码里没有减 —— 判据（`i != j`）与实现（按 `end` 计数）在非法输入上分叉。
+/// 现在逐条把那个自比较减掉：合法操作减 0（`end < start` 为假），非法操作
+/// 恰好减 1，与 `i != j` 的定义逐位一致。
 fn count_order_facts(ops : Array[Operation]) -> Int64 {
   let ends : Array[Int64] = []
   for op in ops {
@@ -658,6 +666,10 @@ fn count_order_facts(ops : Array[Operation]) -> Int64 {
   for op in ops {
     let c = count_ends_before(ends, op.start).to_int64()
     total = total + c
+    // 自比较：只有非法区间（`end < start`）会命中，正好一条。
+    if op.end < op.start {
+      total = total - 1L
+    }
   }
   total
 }

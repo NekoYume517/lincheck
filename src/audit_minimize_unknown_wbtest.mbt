@@ -179,7 +179,25 @@ test "minimize unknown: 后续探针超时不得伪报不存在见证" {
 }
 
 ///|
-test "minimize unknown: 删除复验 Unknown 不得声称必然变合法" {
+/// 删除复验拿到**确定**结论时，结语才允许做「删掉任何一条都会变合法」的强断言。
+///
+/// ## LC-59 换了这条判据的载体（判据没变松，是原载体失效了）
+///
+/// 旧版用 `timeout_pair()`（2 条操作）+ `fast_applications: 8`：两条删除方向
+/// 各剩 **1 条**操作，探针在**完成节点**上超时 → `Unknown`。LC-59 修正了节点
+/// 入口的顺序（终止检查先于预算检查）之后，1 条操作的搜索在 `depth == total`
+/// 那个节点上已经拿到合法全序，**不该**再报 `Unknown` —— 原载体拿到的是
+/// `Linearizable`，而且这是对的（那两条子历史确实线性一致）。
+///
+/// 所以这条用例现在锁两件事：
+/// 1. LC-59：1 条操作的删除方向在完成节点上就给出结论，不再被预算降级；
+/// 2. 强断言只在**真的**成立时才出现 —— 用不限时的 register 模型独立核实
+///    「删掉任何一条都变回线性一致」这句话本身为真。
+///
+/// 「Unknown ⇒ 弱措辞」那个分支由下一条用例（`explain_minimal` 直调）覆盖：
+/// 它的载体是 3 条见证 + 从第一次 `apply` 起就慢的模型，删除方向各剩 2 条
+/// 操作，探针在 `depth 1 ≠ total 2` 处看到过期时钟，`Unknown` 真的成立。
+test "minimize unknown: 删除复验拿到确定结论时才声称必然变合法" {
   let h = timeout_pair()
   let config = CheckConfig::{
     time_budget_ms: 10,
@@ -188,26 +206,68 @@ test "minimize unknown: 删除复验 Unknown 不得声称必然变合法" {
   }
   let unlimited = CheckConfig::{ ..config, time_budget_ms: 0, }
   assert_true(check_with(h, register_model(), unlimited) is Violation(_))
-  // 首轮、见证、可解释性和 depth 复核共消耗 8 次快速 apply；随后两次
-  // 删除复验都超时。历史与见证均已确定，但「删后必合法」没有证据。
   let model = TimeoutRegister::{ applications: [0], fast_applications: 8, }
   match minimize_outcome_opt(h, model, config, MIN_WITNESS) {
     MinViolation(v) => {
+      assert_eq(v.ops.length(), 2)
+      for i, _ in v.ops {
+        let rest = remove_chunk(v.ops, i, 1)
+        // LC-59：不再降级成 Unknown。
+        assert_true(probe_ops(rest, model, config) is Linearizable(_))
+        // 独立核实强断言为真（不限时、真 register 模型）。
+        assert_true(
+          check_with(ops_to_history(rest), register_model(), unlimited)
+          is Linearizable(_),
+        )
+      }
       assert_true(
-        probe_ops(remove_chunk(h.operations, 0, 1), model, config) is Unknown(_),
-      )
-      assert_true(
-        probe_ops(remove_chunk(h.operations, 1, 1), model, config) is Unknown(_),
-      )
-      assert_true(
-        !v.explanation.contains(
+        v.explanation.contains(
           "删掉其中任何一个操作，历史都会变回线性一致",
         ),
       )
-      assert_true(v.explanation.contains("未知"))
+      assert_true(!v.explanation.contains("删除复验存在结论未知"))
     }
     _ => fail("前 8 次快速 apply 应足以得到确定见证")
   }
+}
+
+///|
+/// `explain_minimal` 的弱措辞分支：删除复验**真的**没搜完（`Unknown`）时，
+/// 不得声称「删掉其中任何一个操作，历史都会变回线性一致」。
+///
+/// 载体（LC-59 之后）：3 条见证 + 「从第一次 `apply` 起就慢」的模型。三条删除
+/// 方向各剩 **2 条**操作，探针在 `depth 1 ≠ total 2` 那个节点上看到过期时钟，
+/// 于是 `Unknown` 成立 —— 这是与时钟赛跑但**方向安全**的构造：慢档忙等 50 ms、
+/// 预算 10 ms，比值 5 倍，机器再慢也不会把「已过期」翻成「没过期」。
+///
+/// 三条操作都取 `Write(1) / Ok`：任何状态下都能执行、返回值恒匹配，因此探针
+/// 不会在 `depth 0` 就被「返回值不匹配」剪成 `Violation`（那会走另一个分支，
+/// 本条用例就空转了）。
+test "minimize unknown: 删除复验 Unknown 时结语收窄成弱措辞" {
+  let model = TimeoutRegister::{ applications: [0], fast_applications: 0, }
+  let config = CheckConfig::{
+    time_budget_ms: 10,
+    max_states: 200000,
+    allow_unknown_results: false,
+  }
+  let witness : Array[Operation] = [
+    { id: 0, process: 0, kind: Write(1), result: Ok, start: 0L, end: 10L, },
+    { id: 1, process: 1, kind: Write(1), result: Ok, start: 20L, end: 30L, },
+    { id: 2, process: 2, kind: Write(1), result: Ok, start: 40L, end: 50L, },
+  ]
+  // 前提核实：三条删除方向都真的是 Unknown（不是 Linearizable / Violation）。
+  for i, _ in witness {
+    assert_true(
+      probe_ops(remove_chunk(witness, i, 1), model, config) is Unknown(_),
+    )
+  }
+  let text = explain_minimal(4, witness, "delta debugging", model, config)
+  assert_true(text.contains("删除复验存在结论未知"))
+  assert_true(
+    !text.contains(
+      "删掉其中任何一个操作，历史都会变回线性一致",
+    ),
+  )
 }
 
 ///|
