@@ -37,13 +37,18 @@ test "JSON 形状: 违规对象逐字节固定（键名/顺序/分类 token）" 
   let v = @lib.Violation::{ ops: [bad], depth: 0, explanation: "", }
   // 单操作 + depth 0 → reason 必须是 data-inconsistency（不是 concurrency-race）
   inspect(
-    json_violation(v, history, "non-linearizable"),
+    json_violation(
+      v,
+      history,
+      "non-linearizable",
+      @lib.Register(@lib.register_model()),
+    ),
     content="{\"verdict\":\"non-linearizable\",\"reason\":\"data-inconsistency\",\"total\":1,\"witness\":[{\"id\":0,\"process\":0,\"op\":\"Cas(1->2)\",\"result\":\"Bool(true)\",\"start\":2,\"end\":5}],\"depth\":0}",
   )
   // 见证没能被复现时 verdict 换成 unknown，reason 换成 unconfirmed-witness，
   // 其余字段（total / witness / depth）一字不动 —— 脚本据此区分两种结论。
   inspect(
-    json_violation(v, history, "unknown"),
+    json_violation(v, history, "unknown", @lib.Register(@lib.register_model())),
     content="{\"verdict\":\"unknown\",\"reason\":\"unconfirmed-witness\",\"total\":1,\"witness\":[{\"id\":0,\"process\":0,\"op\":\"Cas(1->2)\",\"result\":\"Bool(true)\",\"start\":2,\"end\":5}],\"depth\":0}",
   )
 }
@@ -64,7 +69,12 @@ test "JSON 形状: 多操作见证按库层给定顺序渲染（CLI 不重排）
   let history = @lib.History::{ operations: sorted_ops, }
   let v = @lib.Violation::{ ops: sorted_ops, depth: 2, explanation: "", }
   inspect(
-    json_violation(v, history, "non-linearizable"),
+    json_violation(
+      v,
+      history,
+      "non-linearizable",
+      @lib.Register(@lib.register_model()),
+    ),
     content="{\"verdict\":\"non-linearizable\",\"reason\":\"concurrency-race\",\"total\":3,\"witness\":[{\"id\":0,\"process\":0,\"op\":\"W=1\",\"result\":\"Ok\",\"start\":0,\"end\":10},{\"id\":1,\"process\":1,\"op\":\"W=2\",\"result\":\"Ok\",\"start\":12,\"end\":20},{\"id\":2,\"process\":0,\"op\":\"R\",\"result\":\"Value(1)\",\"start\":30,\"end\":40}],\"depth\":2}",
   )
   // 故意给一个乱序见证：输出必须原样照抄（若这里变成 0,1 的顺序，说明 CLI 层加了排序）
@@ -75,7 +85,12 @@ test "JSON 形状: 多操作见证按库层给定顺序渲染（CLI 不重排）
   let history2 = @lib.History::{ operations: unsorted_ops, }
   let v2 = @lib.Violation::{ ops: unsorted_ops, depth: 1, explanation: "", }
   inspect(
-    json_violation(v2, history2, "non-linearizable"),
+    json_violation(
+      v2,
+      history2,
+      "non-linearizable",
+      @lib.Register(@lib.register_model()),
+    ),
     content="{\"verdict\":\"non-linearizable\",\"reason\":\"concurrency-race\",\"total\":2,\"witness\":[{\"id\":1,\"process\":1,\"op\":\"W=2\",\"result\":\"Ok\",\"start\":12,\"end\":20},{\"id\":0,\"process\":0,\"op\":\"W=1\",\"result\":\"Ok\",\"start\":0,\"end\":10}],\"depth\":1}",
   )
 }
@@ -153,7 +168,12 @@ test "LC-18: NoWitness 形状不含 depth（无见证就没有前缀长度）" {
   let history = @lib.History::{ operations: [bad], }
   let v = @lib.Violation::{ ops: [bad], depth: 0, explanation: "", }
   assert_true(
-    json_violation(v, history, "non-linearizable").contains("\"depth\""),
+    json_violation(
+      v,
+      history,
+      "non-linearizable",
+      @lib.Register(@lib.register_model()),
+    ).contains("\"depth\""),
   )
 }
 

@@ -67,16 +67,19 @@ test "cli37b: check --json 的输出字节数与见证规模脱钩" {
     js37_witness(400),
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   let b = json_violation(
     js37_witness(800),
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   let c = json_violation(
     js37_witness(1600),
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   // 条数上界生效：三档都只序列化 200 条
   assert_eq(js37_entries(a), @lib.WITNESS_MAX_ENTRIES)
@@ -108,6 +111,7 @@ test "cli37b: 截断时显式给出 witness_total 与 witness_truncated" {
     js37_witness(n),
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   assert_true(s.contains("\"witness_truncated\":true"))
   assert_true(s.contains("\"witness_total\":1600"))
@@ -126,6 +130,7 @@ test "cli37b: 未截断时不出现 witness_total / witness_truncated" {
     js37_witness(3),
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   assert_false(s.contains("witness_total"))
   assert_false(s.contains("witness_truncated"))
@@ -135,6 +140,7 @@ test "cli37b: 未截断时不出现 witness_total / witness_truncated" {
     js37_witness(@lib.WITNESS_MAX_ENTRIES),
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   assert_eq(js37_entries(exact), @lib.WITNESS_MAX_ENTRIES)
   assert_false(exact.contains("witness_truncated"))
@@ -153,6 +159,7 @@ test "cli37b: 序列化截断不得改动内存里的见证" {
     v,
     @lib.History::{ operations: [], },
     "non-linearizable",
+    @lib.Register(@lib.register_model()),
   )
   // 序列化之后仍然是 1600 条
   assert_eq(v.ops.length(), n)

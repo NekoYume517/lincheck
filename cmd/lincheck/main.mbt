@@ -381,6 +381,7 @@ fn json_violation(
   v : @lib.Violation,
   history : @lib.History,
   verdict : String,
+  model : @lib.AnyModel,
 ) -> String {
   let sb = StringBuilder()
   sb.write_string("{\"verdict\":\"")
@@ -408,14 +409,127 @@ fn json_violation(
   // 被截断时额外输出 `witness_total` / `witness_truncated`，让下游能区分
   // 「就这么多」与「被砍过」。未截断时这两个键**不出现**，`API.md` §7.1 的
   // 四种形状逐字节不变（`json_shape_wbtest.mbt` 继续锁着它们）。
-  let witness_shown = if v.ops.length() > @lib.WITNESS_MAX_ENTRIES {
-    @lib.WITNESS_MAX_ENTRIES
+  //
+  // ## 截断必须保住「卡住的那条操作」（LC-62）
+  //
+  // `Violation.ops` = 最长一致前缀 + **卡住的那条**（`build_violation` 组装后
+  // 按 id 升序）。前缀本身是**线性一致**的，所以只输出前缀的一个切片时，
+  // 下游把 `witness` 拿去重放会得到 `linearizable` —— 与同一条 JSON 里的
+  // `"verdict":"non-linearizable"` 直接矛盾，证据链断在出口上。
+  //
+  // 判据是**可验的**：截断后的子集必须仍然违规（与内存里 `v.ops` 同口径，
+  // `audit_witness_replay_test.mbt` 锁的就是这条，只是它只验内存、不验出口）。
+  //
+  // 做法（**条数上界不动**）：先按上限切；若整份见证确实违规、而切出来的
+  // 切片不违规，就把**失败点**补进来换掉切片末位。失败点靠「删掉它之后集合
+  // 变成线性一致」唯一确定 —— 只有真正违规的见证才需要这一步，合成夹具
+  // （整份就是线性一致的前缀）直接跳过，代价为零。
+  //
+  // 若补进来仍然不违规（罕见），退回不截断：正确性优先于体积上界，
+  // 但绝不输出一份 `verdict` 与 `witness` 互相矛盾的文档。
+  let max_entries = @lib.WITNESS_MAX_ENTRIES
+  let mut witness_shown = if v.ops.length() > max_entries {
+    max_entries
   } else {
     v.ops.length()
   }
+  // 被子集替换掉的「末位」下标（-1 = 没换）。换位而不是加长，条数上界不变。
+  let mut swap_in = -1
+  let mut swap_out = -1
+  if witness_shown < v.ops.length() {
+    let cfg : @lib.CheckConfig = {
+      time_budget_ms: 0,
+      max_states: 200_000,
+      allow_unknown_results: false,
+    }
+    let violates = fn(ops : Array[@lib.Operation]) -> Bool {
+      match @lib.check(@lib.History::{ operations: ops, }, model, cfg) {
+        @lib.Violation(_) => true
+        _ => false
+      }
+    }
+    // 整份见证是否真的违规：合成夹具不违规，直接走原路径（零额外代价）。
+    if violates(v.ops) {
+      let head : Array[@lib.Operation] = []
+      let mut k = 0
+      while k < witness_shown {
+        head.push(v.ops[k])
+        k = k + 1
+      }
+      if !violates(head) {
+        // 失败点 = 删掉它之后集合变线性一致的那一条（唯一）。
+        //
+        // **成本上界（LC-62b，2026-12-03 审计）**：这一段是 O(n) 次**全量**搜索，
+        // 而单次搜索在并发度高的历史上可以是指数级的。串行 1600 操作的实测是
+        // 98.96 s（1601 次、每次 ≈62 ms）；换成 400 条全并发的历史，每次搜索都
+        // 可能到秒级，这条路径会从「输出小一点」变成「CLI 卡几分钟」。
+        //
+        // 所以给它和 `check` 同口径的时间预算：到点就放弃定位，退回下面的
+        // 「不截断」分支。正确性不受影响 —— 那条分支同样保证不发生
+        // `verdict` 与 `witness` 互相矛盾，代价只是那份报告更大。
+        let repair_deadline = @env.now() + 2000UL
+        let mut fail_at = -1
+        // **候选顺序：先末位，再从头扫。**
+        //
+        // 失败点在 `v.ops` 里按 id 升序排，而它几乎总是 id 最大的那条
+        // （`build_violation` 里「最长一致前缀 + 卡住的那条」，卡住的那条
+        // 按文件行序通常是最后一行，id 也最大）。旧写法从 j=0 顺扫，等于把
+        // 最可能命中的那一条放到**最后**去试 —— 实测 1600 操作要跑满 1601 次。
+        // 先试末位后，同一批历史一次命中，条数上界也就不用退了。
+        let n_ops = v.ops.length()
+        let seen : FixedArray[Bool] = FixedArray::make(n_ops, false)
+        let mut t = 0
+        while t <= n_ops && fail_at < 0 {
+          if @env.now() >= repair_deadline {
+            break
+          }
+          let cand_idx = if t == 0 { n_ops - 1 } else { t - 1 }
+          if cand_idx >= 0 && cand_idx < n_ops && !seen[cand_idx] {
+            seen[cand_idx] = true
+            let rest : Array[@lib.Operation] = []
+            let mut m = 0
+            while m < n_ops {
+              if m != cand_idx {
+                rest.push(v.ops[m])
+              }
+              m = m + 1
+            }
+            if !violates(rest) {
+              fail_at = cand_idx
+            }
+          }
+          t = t + 1
+        }
+        if fail_at >= 0 {
+          // 用失败点换掉切片末位，再验一次；成立才采纳。
+          let cand : Array[@lib.Operation] = []
+          let mut m = 0
+          while m < witness_shown - 1 {
+            cand.push(v.ops[m])
+            m = m + 1
+          }
+          cand.push(v.ops[fail_at])
+          if violates(cand) {
+            swap_in = fail_at
+            swap_out = witness_shown - 1
+          } else {
+            // 换位仍不成立：宁可不截断，也不输出自相矛盾的证据。
+            witness_shown = v.ops.length()
+          }
+        } else {
+          witness_shown = v.ops.length()
+        }
+      }
+    }
+  }
   let mut i = 0
   while i < witness_shown {
-    let op = v.ops[i]
+    // 末位可能被换成失败点（`swap_in` / `swap_out`），条数不变。
+    let op = if i == swap_out && swap_in >= 0 {
+      v.ops[swap_in]
+    } else {
+      v.ops[i]
+    }
     if i > 0 {
       sb.write_string(",")
     }
@@ -587,7 +701,7 @@ fn cmd_check(cli : Cli) -> Int32 raise {
     }
     @lib.Violation(v) => {
       if cli.json {
-        println(json_violation(v, history, "non-linearizable"))
+        println(json_violation(v, history, "non-linearizable", model))
       } else {
         println(
           "✗ NON-LINEARIZABLE  (\{v.ops.length()} / \{history.length()} 个操作)",
@@ -792,7 +906,7 @@ fn cmd_minimize(cli : Cli) -> Int32 raise {
         // 退出码 3 三重表达。第二份文档对 `jq .verdict` 这类「读一个文档」的脚本
         // 是多余输出，对按文档数分支的脚本则是一次无文档可依的分支
         // （2026-11-24 审计 LC-33）。
-        println(json_violation(v, history, verdict))
+        println(json_violation(v, history, verdict, model))
       } else {
         println(if confirmed { "✗ NON-LINEARIZABLE" } else { "? UNKNOWN" })
         println("")

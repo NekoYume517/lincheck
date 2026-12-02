@@ -42,7 +42,12 @@ test "LC-33: minimize --json 的每个 verdict 都只是一个单行 JSON 对象
   let history = @lib.History::{ operations: [bad], }
   let v = @lib.Violation::{ ops: [bad], depth: 0, explanation: "", }
   for verdict in ["non-linearizable", "unknown"] {
-    let doc = json_violation(v, history, verdict)
+    let doc = json_violation(
+      v,
+      history,
+      verdict,
+      @lib.Register(@lib.register_model()),
+    )
     let parts : Array[StringView] = doc.split("\n").collect()
     assert_eq(parts.length(), 1)
     assert_true(doc[0] == '{')
@@ -62,8 +67,18 @@ test "LC-33: unconfirmed 语义由 verdict + reason 双字段承载" {
   let bad = lc33_op(0, 0, @lib.Cas(1, 2), @lib.Bool(true), 2L, 5L)
   let history = @lib.History::{ operations: [bad], }
   let v = @lib.Violation::{ ops: [bad], depth: 0, explanation: "", }
-  let confirmed = json_violation(v, history, "non-linearizable")
-  let unconfirmed = json_violation(v, history, "unknown")
+  let confirmed = json_violation(
+    v,
+    history,
+    "non-linearizable",
+    @lib.Register(@lib.register_model()),
+  )
+  let unconfirmed = json_violation(
+    v,
+    history,
+    "unknown",
+    @lib.Register(@lib.register_model()),
+  )
   assert_true(confirmed.contains("\"verdict\":\"non-linearizable\""))
   assert_true(unconfirmed.contains("\"verdict\":\"unknown\""))
   assert_true(unconfirmed.contains("\"reason\":\"unconfirmed-witness\""))
