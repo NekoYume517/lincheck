@@ -52,3 +52,60 @@ test "LC-13: 稀疏档的检查点必须是旧口径（每 256）的超集" {
     i = i + 256
   }
 }
+
+///|
+/// **第 1 个节点就必须看时钟**（LC-63 补的确定性锁）。
+///
+/// `audit_budget_poll_test.mbt` 原来用 `stats.explored < 256` 表达这条契约，
+/// 而那个上界的成立前提是「单节点成本约 0.1 ms」——一个**实现细节**。
+/// LC-63 把节点入口降成 O(1) 之后，同一台机器 1 ms 能跑过 256 个节点，
+/// 断言变红而实现是对的（与 LC-13 同族的「把机器速度写进断言」，
+/// 只是方向相反：这次是算法变快而不是机器变快）。
+///
+/// 这里用 `forced_timeout_node` 把「第几个节点超时」变成**纯输入**，
+/// 于是这条契约与时钟、与机器快慢、与单节点成本全都无关。
+///
+/// 判据（对全部四个模型、对全部 `k ∈ 1..=n`）：
+/// - `forced_timeout_node = k` ⇒ `explored == k` 且 `timed_out`；
+/// - 且结论**绝不能**是 `Violation`（合法历史）。
+///
+/// 「恰好 k 个节点」比旧上界严格得多，而且它在任何实现下都恒成立：
+/// `poll_deadline` 是节点入口的第一件事，节点 k 看到截止就立刻返回。
+test "LC-63: 第 k 个节点强制超时 ⇒ 恰好探索 k 个节点（k 覆盖整个范围）" {
+  let models : Array[AnyModel] = [
+    Register(register_model()),
+    Counter(counter_model()),
+    Set(set_model()),
+    Queue(queue_model()),
+  ]
+  let cfg = { ..CheckConfig::default(), time_budget_ms: 100000, }
+  for m in models {
+    // 每个模型一份小历史（n = 6），k 覆盖 1..=n 全部取值。
+    let h = generate_consistent(m, GenConfig::new(2, 3, 11, 0.4))
+    let n = h.length()
+    assert_true(n >= 2)
+    let mut k = 1
+    while k <= n {
+      forced_timeout_node.val = k
+      let (outcome, stats) = check_with_stats(h, m, cfg)
+      forced_timeout_node.val = 0
+      if stats.explored != k {
+        println(
+          "LC-63: model=\{m.name()} n=\{n} k=\{k} explored=\{stats.explored}",
+        )
+        assert_true(false)
+      }
+      assert_true(stats.timed_out)
+      // 合法历史 + 超时 ⇒ 只许 Unknown。若某个 k 走完了，说明终止检查
+      // 排在预算检查之前（LC-59 的语义），那也是一种合法结论，但此时
+      // `timed_out` 必须为 false —— 两者不许同时成立。
+      match outcome {
+        Violation(_) => abort("LC-63: legal history reported as a violation")
+        Linearizable => assert_true(!stats.timed_out)
+        Unknown(_) => ()
+      }
+      k = k + 1
+    }
+    forced_timeout_node.val = 0
+  }
+}

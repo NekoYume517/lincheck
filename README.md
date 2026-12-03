@@ -76,7 +76,7 @@ moon run --target js cmd/lincheck -- selfcheck --model register --seeds 100
 `0.1.20261124`、`moonc` 不低于 `v1.0.0-rc1`：CDN 只发布 `latest`（带日期的版本 403），
 能钉住的是**语法级别**而不是某个字节版本，所以约束写成「不得更旧」。
 2026-11-30 的工具链 1.0 迁移实测记录见 `../HANDOVER.md` 第三十二节；本仓在
-`moonc v1.0.0-rc1` 上 402 个用例在 `wasm`、`wasm-gc`、`js` 三个后端全过，
+`moonc v1.0.0-rc1` 上 411 个用例在 `wasm`、`wasm-gc`、`js` 三个后端全过，
 **没有需要改语法的断裂**，只改了一处 js 的 argv 起点。
 
 

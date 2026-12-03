@@ -112,8 +112,6 @@ pub fn order_facts(Array[Operation]) -> String
 
 pub fn pad_right(String, Int32) -> String
 
-pub fn pair_key(Int32, Int32) -> Int64
-
 pub fn poly_hash(Array[Int32]) -> Int32
 
 pub fn[M : Model] probe_ops(Array[Operation], M, CheckConfig) -> CheckOutcome

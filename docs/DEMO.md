@@ -22,11 +22,11 @@ moon version
 
 ```bash
 moon check
-moon test      # 402 个测试
+moon test      # 411 个测试
 moon build --target wasm
 ```
 
-预期：`Total tests: 402, passed: 402, failed: 0.`
+预期：`Total tests: 411, passed: 411, failed: 0.`
 
 ## 二、看核心判定
 

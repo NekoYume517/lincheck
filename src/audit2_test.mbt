@@ -118,16 +118,6 @@ test "审计2：解释文本包含同 id 的 happens-before 前驱" {
 // ============================================================
 
 ///|
-test "审计2：pair_key 大 id 碰撞修复" {
-  // 旧键 lo*100003+hi：这两对在 32 位乘法下曾映射到同一键
-  let a = pair_key(2, 46343)
-  let b = pair_key(1, 46344)
-  assert_true(a != b)
-  // 相同 id 对必须仍是同一键（缓存语义不变）
-  assert_eq(pair_key(7, 3), pair_key(3, 7))
-}
-
-///|
 test "审计2：Expl 跨对缓存不互相污染" {
   let expl = Expl::new()
   let m = model_or_default("register")

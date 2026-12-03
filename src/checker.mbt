@@ -122,6 +122,11 @@ pub const EXPL_PREFIX_MAX_LINES : Int32 = 64
 priv struct SearchState {
   /// 缓存：`状态编码|剩余位串` → true 表示该子问题已确定失败
   cache : Map[String, Bool]
+  // ── 剩余集合的两条「顺序链表」（LC-63）────────────────────────────────
+  //
+  // 见 `AliveOrders` 的文档：候选表与 `min_end` 必须从 O(操作数) 全扫
+  // 降成 O(1)，否则节点数 × 每节点全扫 = O(n²)。
+  alive : AliveOrders
   /// 访问的搜索节点数（每次 dfs 进入记 1）
   mut explored : Int32
   /// 缓存命中次数
@@ -271,43 +276,209 @@ fn bits_full(remaining : Array[Bool]) -> String {
   sb.to_string()
 }
 
+// ============================================================
+// 剩余集合的两条顺序链表（LC-63）
+// ============================================================
+//
+// ## 现象
+//
+// LC-39 把「每节点构造一次 O(n) 缓存键」修掉之后，**串行**历史（唯一合法全序、
+// 候选表恒为 1）仍然是 O(n²)：
+//
+//     N       每操作搜索成本
+//      2000     6.0 µs
+//      4000     9.5 µs
+//      8000    19.8 µs
+//     16000    36.8 µs
+//     32000   127.5 µs      ← 每操作成本随 n 线性上升 = 总开销 O(n²)
+//
+// 直线搜索树上没有分支、没有缓存命中，节点数恰好是 n+1，每一步只 `apply` 一次。
+// 剩下唯一的超线性来源就是**节点入口的两趟全扫**：
+//
+// - `min_end_of(ops, remaining)` 扫全部 n 个操作求最小 `end`；
+// - `collect_candidates(ops, remaining, min_end)` 再扫一遍，把 `start <= min_end`
+//   的**全部**下标收进数组再排序。
+//
+// 直线搜索里候选恰好只有 1 个，但这两趟各要 O(n)：n 个节点 × O(n) = O(n²)。
+//
+// ## 修法
+//
+// 维护**两条按不同键排好序的链表**，它们始终恰好包含「未线性化」的操作：
+//
+// | 链表 | 排序键 | 提供什么 |
+// |---|---|---|
+// | `by_end` | `(end, 下标)` | 表头就是 `min_end`，O(1) |
+// | `by_start` | `(start, id, 下标)` | 从头走到 `start > min_end` 为止，恰好就是候选表 |
+//
+// 两个操作都是 O(1)：删/还原只要改相邻指针（`prev`/`next` 数组，哨兵 = n）。
+// 于是单节点成本从 O(n) 降到 O(候选数)，串行历史（候选恒为 1）变成 O(1)，
+// 总开销 O(n)。
+//
+// ## 为什么「还原」能用陈旧的 `prev`/`next`
+//
+// 删/还原是**严格嵌套**的：`dfs` 只在「下探」时删一个操作，只在「弹出该帧」
+// 时还原它，而帧是栈。所以还原 x 的那一刻，x 之后被删的所有节点都已经还原完，
+// x 的 `prev[x]` / `next[x]`（删除时记下的锚点）必然仍在链表里。这是「栈式
+// 嵌套删除 + 双向链表」的标准用法，不是巧合。
+//
+// ## 为什么 `by_start` 的走法**等价**于旧实现
+//
+// 旧实现的候选顺序是 `candidates.sort_by(compare_ops)`，即 `(start, id)` 升序；
+// MoonBit 的 `sort_by` 稳定，所以 `(start, id)` 相同的条目保持**下标升序**。
+// `by_start` 的键取 `(start, id, 下标)` —— 它是旧顺序的严格细化，逐位相同。
+//
+// 旧实现**只收 `start <= min_end`** 的候选。`by_start` 里这些操作恰好是一个
+// **前缀**（按 `start` 升序），所以走到第一个 `start > min_end` 就可以停 ——
+// 这不是剪枝，是「后面全都不满足」。
+//
+// 不变量（由 `lc63_alive_orders_test.mbt` 穷尽锁定）：
+// 1. 两条链表包含的下标集合恒等于 `{i | remaining[i]}`；
+// 2. `by_end` 的表头就是旧 `min_end_of` 的返回值；
+// 3. 按 `by_start` 走出的候选表与旧 `collect_candidates` 逐位相同。
+
 ///|
-/// 在未线性化的操作里找最小的 `end`。返回 `(下标, end)`；没有剩余时返回 `(-1, 0L)`。
-fn min_end_of(
-  ops : Array[Operation],
-  remaining : Array[Bool],
-) -> (Int32, Int64) {
-  let mut best_idx = -1
-  let mut best_end : Int64 = 0L
-  for i, alive in remaining {
-    if alive {
-      let e = ops[i].end
-      if best_idx < 0 || e < best_end {
-        best_idx = i
-        best_end = e
-      }
-    }
-  }
-  (best_idx, best_end)
+priv struct AliveOrders {
+  n : Int32
+  /// `by_end` 的 `next` / `prev`（下标数组，哨兵 = `n`）
+  end_next : Array[Int32]
+  end_prev : Array[Int32]
+  /// `by_start` 的 `next` / `prev`
+  ord_next : Array[Int32]
+  ord_prev : Array[Int32]
 }
 
 ///|
-/// 收集候选操作下标，按 `(start, id)` 升序排序保证确定性。
-///
-/// 条件：`op.start <= min_end`，其中 `min_end` 取自**所有**未线性化操作。
-fn collect_candidates(
+/// 建两条链表。`ops` 的顺序不影响结果：两个键都带下标做最终裁决。
+fn AliveOrders::new(ops : Array[Operation]) -> AliveOrders {
+  let n = ops.length()
+  let end_next : Array[Int32] = []
+  let end_prev : Array[Int32] = []
+  let ord_next : Array[Int32] = []
+  let ord_prev : Array[Int32] = []
+  for _ in 0..<(n + 1) {
+    end_next.push(n)
+    end_prev.push(n)
+    ord_next.push(n)
+    ord_prev.push(n)
+  }
+  let idx_by_end : Array[Int32] = []
+  let idx_by_start : Array[Int32] = []
+  for i in 0..<n {
+    idx_by_end.push(i)
+    idx_by_start.push(i)
+  }
+  idx_by_end.sort_by(fn(a, b) {
+    let ea = ops[a].end
+    let eb = ops[b].end
+    if ea < eb {
+      -1
+    } else if ea > eb {
+      1
+    } else if a < b {
+      -1
+    } else if a > b {
+      1
+    } else {
+      0
+    }
+  })
+  idx_by_start.sort_by(fn(a, b) {
+    let c = compare_ops(ops[a], ops[b])
+    if c != 0 {
+      c
+    } else if a < b {
+      -1
+    } else if a > b {
+      1
+    } else {
+      0
+    }
+  })
+  let mut prev = n
+  for i in idx_by_end {
+    end_prev[i] = prev
+    end_next[prev] = i
+    prev = i
+  }
+  end_next[prev] = n
+  end_prev[n] = prev
+  prev = n
+  for i in idx_by_start {
+    ord_prev[i] = prev
+    ord_next[prev] = i
+    prev = i
+  }
+  ord_next[prev] = n
+  ord_prev[n] = prev
+  { n, end_next, end_prev, ord_next, ord_prev, }
+}
+
+///|
+/// 最小 `end`：空表返回 `(-1, 0L)`，否则是表头那条的 `end`。
+fn AliveOrders::min_end(
+  self : AliveOrders,
   ops : Array[Operation],
-  remaining : Array[Bool],
+) -> (Int32, Int64) {
+  // 表头 = 哨兵的后继。**不要缓存它**：删除/还原可以从任意位置发生，
+  // 缓存下来的「当前表头」在乱序还原时会变成陈旧值（见类型文档）。
+  let head = self.end_next[self.n]
+  if head >= self.n {
+    (-1, 0L)
+  } else {
+    (head, ops[head].end)
+  }
+}
+
+///|
+/// 候选下标，**按 `(start, id)` 升序**，只含 `start <= min_end` 的未线性化操作。
+fn AliveOrders::candidates(
+  self : AliveOrders,
+  ops : Array[Operation],
   min_end : Int64,
 ) -> Array[Int32] {
-  let candidates : Array[Int32] = []
-  for i, alive in remaining {
-    if alive && ops[i].start <= min_end {
-      candidates.push(i)
-    }
+  let out : Array[Int32] = []
+  let mut i = self.ord_next[self.n]
+  while i < self.n && ops[i].start <= min_end {
+    out.push(i)
+    i = self.ord_next[i]
   }
-  candidates.sort_by(fn(a, b) { compare_ops(ops[a], ops[b]) })
-  candidates
+  out
+}
+
+///|
+/// 把 `idx` 从两条链表里摘掉（= 线性化它），并清 `remaining[idx]`。
+fn AliveOrders::take(
+  self : AliveOrders,
+  remaining : Array[Bool],
+  idx : Int32,
+) -> Unit {
+  remaining[idx] = false
+  let ep = self.end_prev[idx]
+  let en = self.end_next[idx]
+  self.end_next[ep] = en
+  self.end_prev[en] = ep
+  let op = self.ord_prev[idx]
+  let on = self.ord_next[idx]
+  self.ord_next[op] = on
+  self.ord_prev[on] = op
+}
+
+///|
+/// 把 `idx` 放回两条链表（= 回溯撤销线性化），并置 `remaining[idx]`。
+fn AliveOrders::give_back(
+  self : AliveOrders,
+  remaining : Array[Bool],
+  idx : Int32,
+) -> Unit {
+  remaining[idx] = true
+  let ep = self.end_prev[idx]
+  let en = self.end_next[idx]
+  self.end_next[ep] = idx
+  self.end_prev[en] = idx
+  let op = self.ord_prev[idx]
+  let on = self.ord_next[idx]
+  self.ord_next[op] = idx
+  self.ord_prev[on] = idx
 }
 
 ///|
@@ -604,7 +775,7 @@ fn[M : Model] dfs(
             while stack.length() > closest_hit {
               let f = stack.pop().unwrap()
               if f.via >= 0 {
-                remaining[f.via] = true
+                ctx.alive.give_back(remaining, f.via)
                 ignore(path.pop())
               }
             }
@@ -613,17 +784,17 @@ fn[M : Model] dfs(
           None => ()
         }
       }
-      let (min_idx, min_end) = min_end_of(ops, remaining)
+      let (min_idx, min_end) = ctx.alive.min_end(ops)
       if min_idx < 0 {
         // 防御性分支：depth < total 时必有剩余，正常不会走到
         stack.pop() |> ignore
         if frame.via >= 0 {
-          remaining[frame.via] = true
+          ctx.alive.give_back(remaining, frame.via)
           ignore(path.pop())
         }
         continue
       }
-      let cands = collect_candidates(ops, remaining, min_end)
+      let cands = ctx.alive.candidates(ops, min_end)
       stack[top] = {
         depth: frame.depth,
         via: frame.via,
@@ -699,7 +870,7 @@ fn[M : Model] dfs(
       }
       stack.pop() |> ignore
       if frame.via >= 0 {
-        remaining[frame.via] = true
+        ctx.alive.give_back(remaining, frame.via)
         ignore(path.pop())
       }
       continue
@@ -748,7 +919,7 @@ fn[M : Model] dfs(
     }
     match descend {
       Some(next_state) => {
-        remaining[idx] = false
+        ctx.alive.take(remaining, idx)
         path.push(idx)
         stack.push({
           depth: frame.depth + 1,
@@ -926,7 +1097,11 @@ fn build_explanation(
 
 ///|
 /// 构造搜索上下文。
-fn make_search_state(model_init : State, config : CheckConfig) -> SearchState {
+fn make_search_state(
+  ops : Array[Operation],
+  model_init : State,
+  config : CheckConfig,
+) -> SearchState {
   let no_deadline = config.time_budget_ms <= 0
   let deadline = if no_deadline {
     0UL
@@ -935,6 +1110,7 @@ fn make_search_state(model_init : State, config : CheckConfig) -> SearchState {
   }
   {
     cache: Map([]),
+    alive: AliveOrders::new(ops),
     explored: 0,
     cache_hits: 0,
     deadline,
@@ -1096,7 +1272,7 @@ pub fn[M : Model] check_with(
     None => ()
   }
 
-  let ctx = make_search_state(model.init(), config)
+  let ctx = make_search_state(ops, model.init(), config)
   let remaining : Array[Bool] = []
   for _ in ops {
     remaining.push(true)
@@ -1201,7 +1377,7 @@ pub fn[M : Model] check_with_stats(
     None => ()
   }
 
-  let ctx = make_search_state(model.init(), config)
+  let ctx = make_search_state(ops, model.init(), config)
   let remaining : Array[Bool] = []
   for _ in ops {
     remaining.push(true)
