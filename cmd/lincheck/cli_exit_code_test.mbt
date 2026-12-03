@@ -256,6 +256,17 @@ test "LC-7 守护：线性一致的历史上 minimize 绝不造假违规（小�
   }
   let history = lc_parse_history(long_text).unwrap_or(@lib.History::new())
   inspect(history.length(), content="1201")
+  // **这条不能把「1 ms 一定搜不完」当契约**（2026-12-03 第六轮修）。
+  //
+  // 上面的注释（第 238-239 行）已经写明了原则：「落在 0 还是 3 都是合法结论，
+  // 把它们写死就是把机器快慢当契约」。但这段原本恰恰违反了它：它在 CI 机器
+  // 上真的 1 ms 内搜完了 1201 个操作、返回 `Consistent`，于是 `fail`。
+  // 同一份代码在本机不够快、在 CI 上够快 —— 这是**测试的前提依赖墙钟**，
+  // 不是产品缺陷。
+  //
+  // 真正与机器无关、且是这条测试本意的判据是：**可线性化的历史绝不能被
+  // 报成有违规**。`Consistent`（搜完了、没违规）与 `Inconclusive`（截断了、
+  // 不知道）都是诚实结论；`MinViolation` / `NoWitness` 才是撒谎。
   let tiny : @lib.CheckConfig = {
     time_budget_ms: 1,
     max_states: 200_000,
@@ -269,7 +280,9 @@ test "LC-7 守护：线性一致的历史上 minimize 绝不造假违规（小�
       fail(
         "1ms 预算下把线性一致的历史说成「违规但无见证」",
       )
-    @lib.Consistent => fail("1ms 预算下声称搜完了 1201 个操作")
+    // `Consistent` 是诚实结论：要么真搜完了，要么预算没卡住它。
+    // 把「一定搜不完」写死就是拿机器快慢当契约（见上面的注释）。
+    @lib.Consistent => ()
   }
   inspect(
     run([

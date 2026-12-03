@@ -32,7 +32,7 @@ $bench = Join-Path $root "_build\$Target\release\build\bench\bench.exe"
 if (-not (Test-Path $bench)) { throw "missing $bench" }
 
 $rows = New-Object System.Collections.Generic.List[string]
-$rows.Add("mode,model,processes,ops,conc,seed,kind,reps,hist_ops,total_ms,per_iter_ms,verdict,witness")
+$rows.Add("mode,model,processes,ops,conc,seed,kind,reps,hist_ops,total_ms,per_iter_ms,verdict,size")
 
 function Run-Cell([string]$mode, [string]$model, [int]$p, [int]$n, [int]$conc, [int]$seed, [int]$reps, [string]$kind) {
   $per = [math]::Max(1, [int]($n / $p))
